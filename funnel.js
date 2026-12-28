@@ -1,0 +1,729 @@
+// The math of the Reverse Funnel Calculator. Starts from a revenue target and
+// works backwards through the funnel. Pure data in, pure data out: no DOM and
+// no network. Works in the browser and in Node.
+//
+// Rounding rule, used everywhere: every figure is worked out at full
+// precision. A count is rounded up only when it is shown, and each count is
+// rounded up on its own from its exact figure, never from another rounded one.
+(function (root) {
+  "use strict";
+
+  var MIN_STAGES = 2;
+  var MAX_STAGES = 8;
+  var MAX_SOURCES = 4;
+  // The longest a stage or source name may be.
+  var MAX_NAME = 40;
+  // The largest amount, and the most days between two stages, that are accepted.
+  var MAX_VALUE = 1e15;
+  var MAX_DAYS = 3650;
+  var DEFAULT_STAGES = ["Lead", "Qualified lead", "Meeting", "Opportunity", "Closed won"];
+  var DEFAULT_POINTS = "5";
+  var PERIODS = { month: 1, quarter: 3, year: 12 };
+  // A year is taken as 52 weeks, so a month is 52 / 12 weeks and a quarter is 13.
+  var WEEKS_PER_MONTH = 52 / 12;
+  var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  var DAY = 86400000;
+  var UNASSIGNED = "Unassigned";
+
+  function isBlank(value) {
+    return value === null || value === undefined || (typeof value === "string" && value.trim() === "");
+  }
+
+  // A plain decimal number, or null. Text such as "1e5", "12abc" or "0x10"
+  // is not a number here, and neither is anything that is not finite.
+  function toNumber(value) {
+    if (typeof value === "number") return isFinite(value) ? value : null;
+    if (typeof value !== "string") return null;
+    var text = value.trim();
+    if (!/^-?(\d+\.?\d*|\.\d+)$/.test(text)) return null;
+    var number = Number(text);
+    return isFinite(number) ? number : null;
+  }
+
+  // Rounds a count up to a whole number. Division leaves tiny errors behind,
+  // such as 21 / 0.35 giving 60.00000000000001. A figure that close to a whole
+  // number is that whole number, so it is not pushed up to the next one.
+  function roundUp(value) {
+    if (typeof value !== "number" || !isFinite(value)) return null;
+    var nearest = Math.round(value);
+    if (Math.abs(value - nearest) <= 1e-9 * Math.max(1, Math.abs(value))) return nearest;
+    return Math.ceil(value);
+  }
+
+  // Rounds a per month, per week or per rep figure up to the next tenth.
+  function roundUpTenth(value) {
+    if (typeof value !== "number" || !isFinite(value)) return null;
+    var tenths = roundUp(value * 10);
+    return tenths === null ? null : tenths / 10;
+  }
+
+  function group(digits) {
+    return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  }
+
+  // A whole count with thousands separators. Never uses the device's locale,
+  // so the same inputs give the same text everywhere.
+  function formatCount(value) {
+    if (value === null || value === undefined || !isFinite(value)) return "Not available";
+    if (Math.abs(value) > MAX_VALUE) return "Too large to show";
+    return (value < 0 ? "-" : "") + group(String(Math.abs(Math.round(value))));
+  }
+
+  // A figure with up to `places` decimals (2 unless told otherwise), with
+  // trailing zeros dropped.
+  function formatNumber(value, places) {
+    if (value === null || value === undefined || !isFinite(value)) return "Not available";
+    if (Math.abs(value) > MAX_VALUE) return "Too large to show";
+    var fixed = Math.abs(value).toFixed(places === undefined ? 2 : places);
+    var parts = fixed.split(".");
+    var decimals = parts[1] ? parts[1].replace(/0+$/, "") : "";
+    var text = group(parts[0]) + (decimals ? "." + decimals : "");
+    return (value < 0 && Number(fixed) !== 0 ? "-" : "") + text;
+  }
+
+  function formatRate(value) {
+    return value === null || value === undefined ? "Not set" : formatNumber(value, 4) + "%";
+  }
+
+  // Dates are whole days counted from 1970, read from and written as
+  // YYYY-MM-DD. Nothing here uses the device's time zone.
+  function parseDate(text) {
+    if (typeof text !== "string") return null;
+    var match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text.trim());
+    if (!match) return null;
+    var year = Number(match[1]);
+    var month = Number(match[2]);
+    var day = Number(match[3]);
+    if (year < 1900 || year > 2200) return null;
+    var date = new Date(Date.UTC(year, month - 1, day));
+    if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+    return Math.round(date.getTime() / DAY);
+  }
+
+  function pad(number) {
+    return number < 10 ? "0" + number : String(number);
+  }
+
+  function isoDate(day) {
+    if (day === null || day === undefined || !isFinite(day)) return null;
+    var date = new Date(day * DAY);
+    return date.getUTCFullYear() + "-" + pad(date.getUTCMonth() + 1) + "-" + pad(date.getUTCDate());
+  }
+
+  // "2027-03-31" as "Mar 31, 2027".
+  function formatDate(iso) {
+    var day = parseDate(iso);
+    if (day === null) return "Not available";
+    var date = new Date(day * DAY);
+    return MONTHS[date.getUTCMonth()] + " " + date.getUTCDate() + ", " + date.getUTCFullYear();
+  }
+
+  // The same day of the month, `months` later. A day that does not exist in
+  // the new month, such as the 31st, becomes that month's last day.
+  function addMonths(day, months) {
+    var date = new Date(day * DAY);
+    var total = date.getUTCFullYear() * 12 + date.getUTCMonth() + months;
+    var year = Math.floor(total / 12);
+    var month = total - year * 12;
+    var last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+    return Math.round(Date.UTC(year, month, Math.min(date.getUTCDate(), last)) / DAY);
+  }
+
+  // The first day of the next calendar month, and of the next calendar quarter.
+  function nextMonthStart(todayIso) {
+    var day = parseDate(todayIso);
+    if (day === null) return "";
+    var date = new Date(day * DAY);
+    return isoDate(Math.round(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1) / DAY));
+  }
+
+  function nextQuarterStart(todayIso) {
+    var day = parseDate(todayIso);
+    if (day === null) return "";
+    var date = new Date(day * DAY);
+    var month = (Math.floor(date.getUTCMonth() / 3) + 1) * 3;
+    return isoDate(Math.round(Date.UTC(date.getUTCFullYear(), month, 1) / DAY));
+  }
+
+  // A typed name with line breaks and control characters turned into spaces,
+  // trimmed and cut to a fixed length without splitting a character in two.
+  function cleanName(value) {
+    var text = typeof value === "string" ? value : "";
+    text = text.replace(/[\u0000-\u001f\u007f\u0085\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
+    if (text.length > MAX_NAME) {
+      text = text.slice(0, MAX_NAME);
+      var last = text.charCodeAt(text.length - 1);
+      if (last >= 0xd800 && last <= 0xdbff) text = text.slice(0, -1);
+      text = text.trim();
+    }
+    return text;
+  }
+
+  // What was typed in a number field, kept as short text. Never a number yet.
+  function cleanField(value) {
+    if (typeof value === "number" && isFinite(value)) return String(value);
+    return typeof value === "string" ? value.trim().slice(0, 24) : "";
+  }
+
+  function fill(list, length, make) {
+    var out = [];
+    for (var i = 0; i < length; i++) out.push(make(Array.isArray(list) ? list[i] : undefined, i));
+    return out;
+  }
+
+  // Turns anything into a well formed set of inputs: 2 to 8 stages, at most
+  // four sources, every rate list the right length, every value short text.
+  // Nothing is judged here. Blank and wrong values are reported by compute().
+  function normalize(input) {
+    var raw = input && typeof input === "object" ? input : {};
+    var list = Array.isArray(raw.stages) ? raw.stages.slice(0, MAX_STAGES) : [];
+    while (list.length < MIN_STAGES) list.push({ name: DEFAULT_STAGES[list.length === 0 ? 0 : DEFAULT_STAGES.length - 1] });
+    var steps = list.length - 1;
+    var stages = list.map(function (stage, index) {
+      var item = stage && typeof stage === "object" ? stage : {};
+      var last = index === steps;
+      return { name: cleanName(item.name), rate: last ? "" : cleanField(item.rate), days: last ? "" : cleanField(item.days) };
+    });
+    var sources = (Array.isArray(raw.sources) ? raw.sources.slice(0, MAX_SOURCES) : []).map(function (source) {
+      var item = source && typeof source === "object" ? source : {};
+      return { name: cleanName(item.name), share: cleanField(item.share), own: item.own === true, rates: fill(item.rates, steps, cleanField) };
+    });
+    var whatIf = raw.whatIf && typeof raw.whatIf === "object" ? raw.whatIf : {};
+    return {
+      target: cleanField(raw.target),
+      period: Object.prototype.hasOwnProperty.call(PERIODS, raw.period) ? raw.period : "quarter",
+      start: parseDate(raw.start) === null ? "" : raw.start.trim(),
+      deal: cleanField(raw.deal),
+      reps: cleanField(raw.reps),
+      points: cleanField(raw.points),
+      stages: stages,
+      sources: sources,
+      whatIf: { deal: cleanField(whatIf.deal), rates: fill(whatIf.rates, steps, cleanField) },
+    };
+  }
+
+  // The page as it opens and after "Clear": the five example stage names and
+  // no numbers.
+  function emptyState(todayIso) {
+    return normalize({
+      period: "quarter",
+      start: nextMonthStart(todayIso),
+      points: DEFAULT_POINTS,
+      stages: DEFAULT_STAGES.map(function (name) {
+        return { name: name };
+      }),
+    });
+  }
+
+  // The built-in example. Every number is made up. It starts at the next
+  // calendar quarter, so it does not go stale.
+  function example(todayIso) {
+    return normalize({
+      target: "500000",
+      period: "quarter",
+      start: nextQuarterStart(todayIso),
+      deal: "18000",
+      reps: "4",
+      points: "5",
+      stages: [
+        { name: "Lead", rate: "25", days: "5" },
+        { name: "Qualified lead", rate: "40", days: "10" },
+        { name: "Meeting", rate: "50", days: "21" },
+        { name: "Opportunity", rate: "22", days: "60" },
+        { name: "Closed won" },
+      ],
+      sources: [
+        { name: "Inbound", share: "50", own: false, rates: [] },
+        { name: "Outbound", share: "30", own: true, rates: ["10", "30", "50", "20"] },
+        { name: "Partner", share: "20", own: false, rates: [] },
+      ],
+      whatIf: { deal: "", rates: ["", "", "", "27"] },
+    });
+  }
+
+  // Adds a stage just before the last one, which stays the stage where the
+  // deal is won. Every rate list gets a blank for the new step.
+  function addStage(input) {
+    var state = normalize(input);
+    if (state.stages.length >= MAX_STAGES) return state;
+    var at = state.stages.length - 1;
+    state.stages.splice(at, 0, { name: "Stage " + (at + 1), rate: "", days: "" });
+    state.sources.forEach(function (source) {
+      source.rates.splice(at, 0, "");
+    });
+    state.whatIf.rates.splice(at, 0, "");
+    return normalize(state);
+  }
+
+  // Removes a stage, and with it the step that led out of it. Removing the
+  // last stage removes the step that led into it.
+  function removeStage(input, index) {
+    var state = normalize(input);
+    var count = state.stages.length;
+    if (count <= MIN_STAGES || !(index >= 0 && index < count) || Math.floor(index) !== index) return state;
+    var step = Math.min(index, count - 2);
+    state.stages.splice(index, 1);
+    state.sources.forEach(function (source) {
+      source.rates.splice(step, 1);
+    });
+    state.whatIf.rates.splice(step, 1);
+    return normalize(state);
+  }
+
+  function addSource(input) {
+    var state = normalize(input);
+    if (state.sources.length >= MAX_SOURCES) return state;
+    state.sources.push({ name: "Source " + (state.sources.length + 1), share: "", own: false, rates: [] });
+    return normalize(state);
+  }
+
+  function removeSource(input, index) {
+    var state = normalize(input);
+    if (!(index >= 0 && index < state.sources.length) || Math.floor(index) !== index) return state;
+    state.sources.splice(index, 1);
+    return state;
+  }
+
+  // An amount that must be above zero: the target and the deal size.
+  function amountOf(value) {
+    if (isBlank(value)) return { value: null, problem: "blank" };
+    var number = toNumber(value);
+    if (number === null) return { value: null, problem: "not a number" };
+    if (number <= 0) return { value: null, problem: "not above 0" };
+    if (number > MAX_VALUE) return { value: null, problem: "too large" };
+    return { value: number, problem: null };
+  }
+
+  // A conversion rate in percent. It must be above 0 and at most 100.
+  function rateOf(value) {
+    if (isBlank(value)) return { value: null, problem: "is blank" };
+    var number = toNumber(value);
+    if (number === null) return { value: null, problem: "is not a number" };
+    if (number === 0) return { value: null, problem: "is 0%, and at 0% no volume is ever enough" };
+    if (number < 0) return { value: null, problem: "is below 0%" };
+    if (number > 100) return { value: null, problem: "is over 100%" };
+    return { value: number, problem: null };
+  }
+
+  // Works back from the deals needed. exact[last] is the deals, and each
+  // stage before it is the next stage divided by the rate between them. A
+  // missing rate leaves that stage and every stage before it as null, so
+  // nothing is ever divided by zero.
+  function chain(deals, rates) {
+    var exact = new Array(rates.length + 1);
+    exact[rates.length] = typeof deals === "number" && isFinite(deals) ? deals : null;
+    for (var i = rates.length - 1; i >= 0; i--) {
+      var rate = rates[i];
+      var next = exact[i + 1];
+      var usable = next !== null && typeof rate === "number" && rate > 0 && rate <= 100;
+      var value = usable ? next / (rate / 100) : null;
+      exact[i] = value !== null && isFinite(value) ? value : null;
+    }
+    return exact;
+  }
+
+  // Adds up the tracks stage by stage. A track with no share of the target
+  // adds nothing and cannot hold the total back.
+  function totals(deals, tracks, rateLists) {
+    var length = rateLists[0].length + 1;
+    var sum = [];
+    for (var i = 0; i < length; i++) sum.push(0);
+    var each = tracks.map(function (track, index) {
+      var exact = chain(deals === null ? null : deals * track.share, rateLists[index]);
+      if (track.share > 0) {
+        exact.forEach(function (value, stage) {
+          sum[stage] = sum[stage] === null || value === null ? null : sum[stage] + value;
+        });
+      }
+      return exact;
+    });
+    return { each: each, total: sum };
+  }
+
+  function plural(count, one, many) {
+    return formatNumber(count) + " " + (count === 1 ? one : many);
+  }
+
+  function joinNames(names) {
+    if (names.length <= 1) return names.join("");
+    return names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+  }
+
+  function amountProblem(label, problem) {
+    if (problem === "blank") return "Enter " + label + ".";
+    if (problem === "not a number") return "The " + label.replace(/^an? /, "") + " is not a number.";
+    if (problem === "too large") return "The " + label.replace(/^an? /, "") + " is too large to work with.";
+    return "The " + label.replace(/^an? /, "") + " must be above 0.";
+  }
+
+  // The whole calculation. `input` is the set of inputs as typed, `todayIso`
+  // is today's date as YYYY-MM-DD, used only to say when a date has passed.
+  function compute(input, todayIso) {
+    var state = normalize(input);
+    var count = state.stages.length;
+    var steps = count - 1;
+    var problems = [];
+    var warnings = [];
+    var names = state.stages.map(function (stage, index) {
+      return stage.name || "Stage " + (index + 1);
+    });
+    var stepName = function (index) {
+      return names[index] + " to " + names[index + 1];
+    };
+
+    var target = amountOf(state.target);
+    var deal = amountOf(state.deal);
+    if (target.problem) problems.push(amountProblem("a revenue target", target.problem));
+    if (deal.problem) problems.push(amountProblem("an average deal size", deal.problem));
+    var dealsExact = target.value !== null && deal.value !== null ? target.value / deal.value : null;
+    if (dealsExact !== null && !isFinite(dealsExact)) dealsExact = null;
+
+    var months = PERIODS[state.period];
+    var weeks = months * WEEKS_PER_MONTH;
+    var startDay = parseDate(state.start);
+    var endDay = startDay === null ? null : addMonths(startDay, months) - 1;
+    var today = parseDate(todayIso);
+
+    var reps = null;
+    if (!isBlank(state.reps)) {
+      var repCount = toNumber(state.reps);
+      if (repCount === null || repCount <= 0 || repCount > MAX_VALUE) warnings.push("The number of reps is not a number above 0, so the per rep figures are left out.");
+      else reps = repCount;
+    }
+
+    // The main rates, and who uses them.
+    var main = state.stages.slice(0, steps).map(function (stage) {
+      return rateOf(stage.rate);
+    });
+    var tracks = [];
+    var shareTotal = 0;
+    var splitActive = state.sources.length > 0;
+    if (splitActive) {
+      state.sources.forEach(function (source, index) {
+        var name = source.name || "Source " + (index + 1);
+        var share = 0;
+        if (isBlank(source.share)) warnings.push(name + ": the share is blank, so it counts as 0%.");
+        else {
+          var typed = toNumber(source.share);
+          if (typed === null || typed < 0 || typed > 100) warnings.push(name + ": the share is not a number from 0 to 100, so it counts as 0%.");
+          else share = typed;
+        }
+        shareTotal += share;
+        tracks.push({
+          name: name,
+          sharePercent: share,
+          share: share / 100,
+          own: source.own,
+          rates: source.own ? source.rates.map(rateOf) : main,
+        });
+      });
+      if (shareTotal > 100 + 1e-9) {
+        problems.push(
+          "The source shares add up to " + formatNumber(shareTotal) + "%, which is more than 100%. The split is left out until they add up to 100% or less."
+        );
+        splitActive = false;
+        tracks = [];
+      } else if (shareTotal < 100 - 1e-9) {
+        var rest = 100 - shareTotal;
+        warnings.push(
+          "The source shares add up to " + formatNumber(shareTotal) + "%. The other " + formatNumber(rest) +
+            "% of the target is worked out at the main rates and shown as " + UNASSIGNED + "."
+        );
+        tracks.push({ name: UNASSIGNED, sharePercent: rest, share: rest / 100, own: false, rates: main });
+      }
+    }
+    if (!splitActive) tracks = [{ name: "All", sharePercent: 100, share: 1, own: false, rates: main }];
+
+    // What is missing, said once for the main rates and once for each source's own.
+    var mainUsed = tracks.some(function (track) {
+      return !track.own && track.share > 0;
+    });
+    function reportRates(prefix, rates) {
+      rates.forEach(function (rate, index) {
+        if (!rate.problem) return;
+        problems.push(
+          prefix + "he rate from " + stepName(index) + " " + rate.problem + ". The count for " + names[index] +
+            (index > 0 ? " and every stage before it" : "") + " cannot be worked out."
+        );
+      });
+    }
+    if (mainUsed) reportRates("T", main);
+    tracks.forEach(function (track) {
+      if (track.own && track.share > 0) reportRates(track.name + ": t", track.rates);
+    });
+
+    var values = function (rates) {
+      return rates.map(function (rate) {
+        return rate.value;
+      });
+    };
+    var baseLists = tracks.map(function (track) {
+      return values(track.rates);
+    });
+    var base = totals(dealsExact, tracks, baseLists);
+
+    // Days between stages, the cycle, and the latest date for each stage.
+    var blankDays = 0;
+    var days = state.stages.slice(0, steps).map(function (stage, index) {
+      if (isBlank(stage.days)) {
+        blankDays += 1;
+        return null;
+      }
+      var number = toNumber(stage.days);
+      if (number === null || number < 0 || number > MAX_DAYS) {
+        warnings.push("The days from " + stepName(index) + " are not a number from 0 to " + MAX_DAYS + ", so they count as 0.");
+        return null;
+      }
+      return number;
+    });
+    var toClose = new Array(count);
+    toClose[steps] = 0;
+    for (var d = steps - 1; d >= 0; d--) toClose[d] = toClose[d + 1] + (days[d] === null ? 0 : days[d]);
+    var cycleDays = toClose[0];
+    var periodDays = startDay === null ? null : endDay - startDay + 1;
+
+    var stages = names.map(function (name, index) {
+      var exact = base.total[index];
+      var back = roundUp(toClose[index]);
+      var createDay = endDay === null ? null : endDay - back;
+      var flag = null;
+      if (createDay !== null) {
+        var past = today !== null && createDay < today;
+        var early = createDay < startDay;
+        flag = past && early ? "both" : past ? "past" : early ? "before start" : null;
+      }
+      return {
+        name: name,
+        rate: index < steps ? main[index].value : null,
+        days: index < steps ? days[index] : null,
+        exact: exact,
+        count: roundUp(exact),
+        perMonth: exact === null ? null : roundUpTenth(exact / months),
+        perWeek: exact === null ? null : roundUpTenth(exact / weeks),
+        perRep: exact === null || reps === null ? null : roundUpTenth(exact / reps),
+        daysToClose: toClose[index],
+        createBy: isoDate(createDay),
+        flag: flag,
+        note:
+          flag === "both" ? "Already in the past, and before the period starts"
+          : flag === "past" ? "Already in the past"
+          : flag === "before start" ? "Before the period starts"
+          : "",
+      };
+    });
+
+    if (startDay === null) warnings.push("Enter a start date to see the create by dates.");
+    else {
+      if (today !== null && endDay < today) warnings.push("The period ended on " + formatDate(isoDate(endDay)) + ", which is before today.");
+      if (cycleDays > periodDays) {
+        warnings.push(
+          "The full cycle is " + plural(cycleDays, "day", "days") + " and the period is " + plural(periodDays, "day", "days") + " long. " +
+            names[0] + " volume created on the first day of the period cannot close inside it."
+        );
+      }
+      var early = stages.filter(function (stage) {
+        return stage.flag === "before start" || stage.flag === "both";
+      });
+      if (early.length > 0) {
+        warnings.push(
+          "Must exist before the period starts on " + formatDate(state.start) + ": " + joinNames(early.map(function (stage) {
+            return stage.name + " (by " + formatDate(stage.createBy) + ")";
+          })) + ". Volume created inside the period is too late for these at the stage lengths given."
+        );
+      }
+      var past = stages.filter(function (stage) {
+        return stage.flag === "past" || stage.flag === "both";
+      });
+      if (past.length > 0) {
+        warnings.push(
+          "Create by date already in the past: " + joinNames(past.map(function (stage) {
+            return stage.name + " (" + formatDate(stage.createBy) + ")";
+          })) + ". Whatever did not exist by then cannot close inside the period at the stage lengths given."
+        );
+      }
+    }
+    if (blankDays > 0 && blankDays < steps) {
+      warnings.push(plural(blankDays, "step has", "steps have") + " no days, so " + (blankDays === 1 ? "it counts" : "they count") + " as 0 days in the cycle and the dates.");
+    }
+
+    // The split, one column for each source.
+    var split = {
+      active: splitActive,
+      sources: !splitActive ? [] : tracks.map(function (track, index) {
+        return {
+          name: track.name,
+          share: track.sharePercent,
+          own: track.own,
+          rates: values(track.rates),
+          exact: base.each[index],
+          counts: base.each[index].map(roundUp),
+        };
+      }),
+    };
+
+    // Sensitivity: move one step's rate up or down by a number of points, in
+    // every source at once, and see what the top of the funnel becomes.
+    var sensitivity = { points: null, rows: [], most: null, sentence: "", note: "" };
+    var points = toNumber(state.points);
+    var topCount = stages[0].count;
+    if (isBlank(state.points)) sensitivity.note = "Enter a number of points to see the sensitivity table.";
+    else if (points === null || points <= 0 || points >= 100) sensitivity.note = "The number of points must be above 0 and below 100.";
+    else if (topCount === null) sensitivity.note = "The sensitivity table needs a count for " + names[0] + " first.";
+    else {
+      sensitivity.points = points;
+      var moved = function (step, delta) {
+        var possible = true;
+        var lists = baseLists.map(function (list, index) {
+          var copy = list.slice();
+          copy[step] = copy[step] + delta;
+          if (tracks[index].share > 0 && !(copy[step] > 0 && copy[step] <= 100)) possible = false;
+          return copy;
+        });
+        if (!possible) return null;
+        var top = totals(dealsExact, tracks, lists).total[0];
+        var shown = roundUp(top);
+        return shown === null ? null : { rate: main[step].value === null ? null : main[step].value + delta, exact: top, count: shown, change: shown - topCount };
+      };
+      var best = null;
+      var ownRates = tracks.some(function (track) {
+        return track.own && track.share > 0;
+      });
+      for (var s = 0; s < steps; s++) {
+        var row = { step: s, from: names[s], to: names[s + 1], rate: main[s].value, down: moved(s, -points), up: moved(s, points) };
+        sensitivity.rows.push(row);
+        if (row.up && (best === null || row.up.change < best.up.change)) best = row;
+      }
+      if (best !== null && best.up.change < 0) {
+        sensitivity.most = best.step;
+        sensitivity.sentence =
+          "The step that matters most is " + best.from + " to " + best.to + ". Raising it by " + plural(points, "point", "points") +
+          (ownRates ? " in every source" : "") +
+          (best.rate === null ? "" : ", from " + formatRate(best.rate) + " to " + formatRate(best.up.rate) + ",") +
+          " cuts the " + names[0] + " count needed from " + formatCount(topCount) + " to " + formatCount(best.up.count) + ", which is " +
+          formatCount(-best.up.change) + " fewer.";
+      } else sensitivity.sentence = "No step can be raised by " + plural(points, "point", "points") + " without going over 100%.";
+    }
+
+    // The what-if: a second set of rates and deal size, side by side.
+    var typedWhatIf = !isBlank(state.whatIf.deal) || state.whatIf.rates.some(function (rate) {
+      return !isBlank(rate);
+    });
+    var whatIf = { active: false, deal: null, deals: null, dealsExact: null, rates: [], stages: [], sentence: "" };
+    if (typedWhatIf) {
+      var altDeal = deal.value;
+      if (!isBlank(state.whatIf.deal)) {
+        var typedDeal = amountOf(state.whatIf.deal);
+        if (typedDeal.problem) problems.push("What-if: " + amountProblem("an average deal size", typedDeal.problem).replace(/^Enter an/, "enter an").replace(/^The/, "the"));
+        altDeal = typedDeal.value;
+      }
+      var altMain = main.map(function (rate, index) {
+        if (isBlank(state.whatIf.rates[index])) return rate;
+        var typed = rateOf(state.whatIf.rates[index]);
+        if (typed.problem) problems.push("What-if: the rate from " + stepName(index) + " " + typed.problem + ".");
+        return typed;
+      });
+      var altLists = tracks.map(function (track, index) {
+        if (!track.own) return values(altMain);
+        // A source with its own rates moves by the same number of points.
+        return baseLists[index].map(function (rate, step) {
+          var changed = !isBlank(state.whatIf.rates[step]) && altMain[step].value !== null && main[step].value !== null;
+          if (!changed || rate === null) return rate;
+          var shifted = rate + (altMain[step].value - main[step].value);
+          if (shifted > 0 && shifted <= 100) return shifted;
+          if (track.share > 0) problems.push("What-if: " + track.name + "'s rate from " + stepName(step) + " would move outside 0% to 100%.");
+          return null;
+        });
+      });
+      var altDeals = target.value !== null && altDeal !== null ? target.value / altDeal : null;
+      var alt = totals(altDeals, tracks, altLists);
+      whatIf.active = true;
+      whatIf.deal = altDeal;
+      whatIf.dealsExact = altDeals;
+      whatIf.deals = roundUp(altDeals);
+      whatIf.rates = values(altMain);
+      whatIf.stages = names.map(function (name, index) {
+        var shown = roundUp(alt.total[index]);
+        var before = stages[index].count;
+        return { name: name, base: before, exact: alt.total[index], count: shown, change: shown === null || before === null ? null : shown - before };
+      });
+      var first = whatIf.stages[0];
+      if (first.change === null) whatIf.sentence = "The what-if cannot be compared at " + names[0] + " until the missing figures above are filled in.";
+      else if (first.change === 0) whatIf.sentence = "The what-if needs the same " + names[0] + " count as the base: " + formatCount(first.count) + ".";
+      else {
+        whatIf.sentence =
+          "The what-if needs a " + names[0] + " count of " + formatCount(first.count) + ", which is " + formatCount(Math.abs(first.change)) +
+          (first.change < 0 ? " fewer" : " more") + " than the base of " + formatCount(first.base) + ".";
+      }
+    }
+
+    var deals = roundUp(dealsExact);
+    var dealsNote = "";
+    if (dealsExact !== null) {
+      dealsNote = formatNumber(target.value) + " / " + formatNumber(deal.value) + " = " + formatNumber(dealsExact, 4) +
+        (deals === dealsExact || Math.abs(deals - dealsExact) < 1e-9
+          ? " deals exactly."
+          : ", rounded up to " + formatCount(deals) + " because part of a deal cannot be closed.");
+    }
+
+    return {
+      state: state,
+      ready: dealsExact !== null,
+      problems: problems,
+      warnings: warnings,
+      target: target.value,
+      deal: deal.value,
+      reps: reps,
+      period: { name: state.period, months: months, weeks: weeks, start: startDay === null ? null : state.start, end: isoDate(endDay), days: periodDays },
+      dealsExact: dealsExact,
+      deals: deals,
+      dealsNote: dealsNote,
+      stages: stages,
+      top: stages[0],
+      cycleDays: cycleDays,
+      blankDays: blankDays,
+      split: split,
+      sensitivity: sensitivity,
+      whatIf: whatIf,
+    };
+  }
+
+  var api = {
+    MIN_STAGES: MIN_STAGES,
+    MAX_STAGES: MAX_STAGES,
+    MAX_SOURCES: MAX_SOURCES,
+    MAX_NAME: MAX_NAME,
+    MAX_VALUE: MAX_VALUE,
+    MAX_DAYS: MAX_DAYS,
+    DEFAULT_STAGES: DEFAULT_STAGES,
+    DEFAULT_POINTS: DEFAULT_POINTS,
+    PERIODS: PERIODS,
+    UNASSIGNED: UNASSIGNED,
+    isBlank: isBlank,
+    toNumber: toNumber,
+    roundUp: roundUp,
+    roundUpTenth: roundUpTenth,
+    formatCount: formatCount,
+    formatNumber: formatNumber,
+    formatRate: formatRate,
+    parseDate: parseDate,
+    isoDate: isoDate,
+    formatDate: formatDate,
+    addMonths: addMonths,
+    nextMonthStart: nextMonthStart,
+    nextQuarterStart: nextQuarterStart,
+    cleanName: cleanName,
+    normalize: normalize,
+    emptyState: emptyState,
+    example: example,
+    addStage: addStage,
+    removeStage: removeStage,
+    addSource: addSource,
+    removeSource: removeSource,
+    amountOf: amountOf,
+    rateOf: rateOf,
+    chain: chain,
+    compute: compute,
+  };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.RevFunnel = api;
+})(typeof globalThis !== "undefined" ? globalThis : this);
