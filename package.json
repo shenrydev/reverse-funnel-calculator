@@ -1,0 +1,10 @@
+{
+  "name": "reverse-funnel-calculator",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Start from a revenue target and work backwards to the deals, opportunities, meetings and leads needed, and the date each must exist by. Runs entirely in the browser.",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test"
+  }
+}
