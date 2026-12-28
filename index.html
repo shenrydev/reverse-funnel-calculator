@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Nothing on this page may contact any server. The browser enforces this. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <title>Reverse Funnel Calculator</title>
+    <meta
+      name="description"
+      content="Start from a revenue target and work backwards to the deals, opportunities, meetings and leads you need, and the date each must exist by. Runs entirely in your browser. No signup, no tracking."
+    />
+    <link rel="stylesheet" href="style.css" />
+    <script src="guard.js"></script>
+  </head>
+  <body>
+    <p class="framed-note">
+      This tool only runs on its own page.
+      <a href="https://shenrydev.github.io/reverse-funnel-calculator/" target="_top" rel="noopener">Open the Reverse Funnel Calculator</a>.
+    </p>
+    <noscript><p class="noscript-note">This calculator needs JavaScript. All of it runs in your browser.</p></noscript>
+    <main>
+      <header>
+        <p class="eyebrow">Open source GTM tool</p>
+        <h1>Reverse Funnel Calculator</h1>
+        <p class="lede">
+          Start from a revenue target and work backwards. See how many deals, opportunities,
+          meetings and leads it takes, and the latest date each of them must exist.
+        </p>
+        <p class="privacy">
+          <span class="dot" aria-hidden="true"></span>
+          Runs entirely in your browser. Nothing you type leaves this page.
+        </p>
+      </header>
+
+      <form id="inputs" class="no-print" novalidate aria-label="Your numbers">
+        <section class="panel" aria-labelledby="target-title">
+          <h2 id="target-title">The target</h2>
+          <p class="body">
+            Type your own numbers. Results update as you type. Use any one currency and leave out
+            the symbol.
+          </p>
+          <div class="pair">
+            <div class="field">
+              <label for="target">Revenue target for the period</label>
+              <input id="target" type="number" inputmode="decimal" min="0" step="any" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="deal">Average deal size</label>
+              <input id="deal" type="number" inputmode="decimal" min="0" step="any" autocomplete="off" />
+            </div>
+          </div>
+          <div class="pair">
+            <div class="field">
+              <label for="period">Period</label>
+              <select id="period">
+                <option value="month">One month</option>
+                <option value="quarter">One quarter (3 months)</option>
+                <option value="year">One year (12 months)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="start">First day of the period</label>
+              <input id="start" type="date" min="1900-01-01" max="2200-12-31" aria-describedby="start-help" />
+              <p class="help" id="start-help">Opens as the first day of next month. Change it to your own.</p>
+            </div>
+          </div>
+          <div class="field">
+            <label for="reps">Number of reps (optional)</label>
+            <input id="reps" type="number" inputmode="decimal" min="0" step="any" autocomplete="off" aria-describedby="reps-help" />
+            <p class="help" id="reps-help">Adds a per rep column. Leave blank to skip it.</p>
+          </div>
+          <div class="actions">
+            <button type="button" id="load-example" class="button">Load an example</button>
+            <button type="button" id="clear" class="button">Clear</button>
+            <span id="start-status" class="help" role="status"></span>
+          </div>
+          <p class="example-note" id="example-note" hidden>
+            These are example numbers. They are made up, not typical figures. Replace them with
+            your own.
+          </p>
+        </section>
+
+        <section class="panel" aria-labelledby="stages-title">
+          <h2 id="stages-title">The funnel stages</h2>
+          <p class="body" id="stages-help">
+            From the top of the funnel to the won deal, 2 to 8 stages. The five names here are
+            examples: rename, add or remove stages to match your own. For each stage give the
+            share that moves on to the next stage, and how many days that takes if you know it.
+          </p>
+          <div id="stages"></div>
+          <div class="actions">
+            <button type="button" id="add-stage" class="button">Add a stage</button>
+            <span id="stage-status" class="help" role="status"></span>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="options-title">
+          <h2 id="options-title">Optional extras</h2>
+          <details id="split-details">
+            <summary>Split the target across sources</summary>
+            <p class="help">
+              Up to four sources, such as inbound, outbound and partner. Give each one its share of
+              the revenue target. Tick "Different rates for this source" to give it its own
+              conversion rates. A source without the tick uses the rates above.
+            </p>
+            <div id="sources"></div>
+            <div class="actions">
+              <button type="button" id="add-source" class="button">Add a source</button>
+              <span id="source-status" class="help" role="status"></span>
+            </div>
+          </details>
+          <details id="whatif-details">
+            <summary>What if: a second scenario</summary>
+            <p class="help">
+              Type only what changes, for example a better close rate. A blank field keeps the
+              number above. The two scenarios are shown side by side.
+            </p>
+            <div class="field">
+              <label for="whatif-deal">Average deal size in the what-if</label>
+              <input id="whatif-deal" type="number" inputmode="decimal" min="0" step="any" autocomplete="off" />
+            </div>
+            <div id="whatif-rates" class="pair"></div>
+          </details>
+          <div class="field field-points">
+            <label for="points">Sensitivity: move each rate up and down by this many points</label>
+            <input id="points" type="number" inputmode="decimal" min="0" max="99" step="any" autocomplete="off" aria-describedby="points-help" />
+            <p class="help" id="points-help">Opens at 5. A point is one percent of the stage before, so 20% up 5 points is 25%.</p>
+          </div>
+        </section>
+      </form>
+
+      <section id="results" class="results" aria-labelledby="results-title">
+        <h2 id="results-title">Results</h2>
+        <p class="body" id="basis"></p>
+
+        <div id="problems-block" hidden>
+          <h3 id="problems-title" class="first">What is missing</h3>
+          <ul id="problems" class="notes" aria-labelledby="problems-title"></ul>
+        </div>
+
+        <p class="headline-label">Deals needed</p>
+        <p class="headline" id="deals"></p>
+        <p class="body" id="deals-note"></p>
+        <p class="body" id="top-line"></p>
+        <p class="help" id="disclaimer">
+          This is planning arithmetic from your own numbers. It is not a forecast and it is not a
+          benchmark. Counts are rounded up when shown and worked out at full precision.
+        </p>
+
+        <div class="actions no-print">
+          <button type="button" id="copy-summary" class="button">Copy summary as Markdown</button>
+          <button type="button" id="save-csv" class="button">Download CSV</button>
+          <button type="button" id="copy-link" class="button">Copy link to these inputs</button>
+          <button type="button" id="print" class="button">Print</button>
+          <span id="copy-status" class="help" role="status"></span>
+        </div>
+        <div id="copy-box" class="copy-box no-print" hidden>
+          <label for="copy-text" id="copy-box-label">Copy this text by hand</label>
+          <textarea id="copy-text" rows="8" readonly></textarea>
+        </div>
+
+        <div id="warnings-block" hidden>
+          <h3 id="warnings-title">Warnings</h3>
+          <ul id="warnings" class="notes notes-warn" aria-labelledby="warnings-title"></ul>
+        </div>
+
+        <h3 id="stages-table-title">Needed at each stage</h3>
+        <div id="chart" class="funnel-chart" role="img"></div>
+        <p class="help" id="chart-key" hidden>The thin lower bar on each row is the what-if.</p>
+        <div class="table-wrap" tabindex="0" role="region" aria-labelledby="stages-table-title">
+          <table id="stage-table">
+            <thead>
+              <tr>
+                <th scope="col">Stage</th>
+                <th scope="col">Rate to next stage</th>
+                <th scope="col">Needed</th>
+                <th scope="col">Per month</th>
+                <th scope="col">Per week</th>
+                <th scope="col" id="rep-head">Per rep</th>
+              </tr>
+            </thead>
+            <tbody id="stage-rows"></tbody>
+          </table>
+        </div>
+        <p class="help" id="per-note"></p>
+
+        <h3 id="dates-title">Create by dates</h3>
+        <p class="body" id="dates-note"></p>
+        <div id="dates-wrap" class="table-wrap" tabindex="0" role="region" aria-labelledby="dates-title">
+          <table id="dates-table">
+            <thead>
+              <tr>
+                <th scope="col">Stage</th>
+                <th scope="col">Days to next stage</th>
+                <th scope="col">Days before the period ends</th>
+                <th scope="col">Create by</th>
+                <th scope="col">Note</th>
+              </tr>
+            </thead>
+            <tbody id="date-rows"></tbody>
+          </table>
+        </div>
+
+        <div id="split-block" hidden>
+          <h3 id="split-title">By source</h3>
+          <div class="table-wrap" tabindex="0" role="region" aria-labelledby="split-title">
+            <table id="split-table">
+              <thead id="split-head"></thead>
+              <tbody id="split-rows"></tbody>
+            </table>
+          </div>
+          <p class="help">
+            Each source's count is rounded up on its own, so a row can add up to one or two more
+            than the total. The total is rounded up from the exact sum.
+          </p>
+        </div>
+
+        <h3 id="sens-title">Sensitivity</h3>
+        <p class="body" id="sens-sentence"></p>
+        <div id="sens-wrap" class="table-wrap" tabindex="0" role="region" aria-labelledby="sens-title">
+          <table id="sens-table">
+            <thead id="sens-head"></thead>
+            <tbody id="sens-rows"></tbody>
+          </table>
+        </div>
+
+        <div id="whatif-block" hidden>
+          <h3 id="whatif-title">What if</h3>
+          <p class="body" id="whatif-changes"></p>
+          <p class="body" id="whatif-sentence"></p>
+          <div class="table-wrap" tabindex="0" role="region" aria-labelledby="whatif-title">
+            <table id="whatif-table">
+              <thead>
+                <tr>
+                  <th scope="col">Stage</th>
+                  <th scope="col">Base</th>
+                  <th scope="col">What if</th>
+                  <th scope="col">Change</th>
+                </tr>
+              </thead>
+              <tbody id="whatif-rows"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section id="how" class="panel no-print" aria-labelledby="how-title">
+        <h2 id="how-title">How this is worked out</h2>
+        <ul class="plain">
+          <li><strong>Deals needed</strong> = revenue target / average deal size, rounded up to a whole deal.</li>
+          <li>
+            <strong>Count at a stage</strong> = count at the next stage / the rate between them. It
+            starts from the exact deals figure and works back to the top, one stage at a time.
+          </li>
+          <li>
+            <strong>Rounding</strong>: every figure is kept at full precision. A count is rounded
+            up to a whole number only when it is shown, and each one is rounded up on its own. So
+            a shown count times a shown rate can be off by one from the next shown count.
+          </li>
+          <li>
+            <strong>Per month</strong> = count / months in the period (1, 3 or 12).
+            <strong>Per week</strong> = count / weeks in the period, with a year taken as 52 weeks,
+            so a quarter is 13 weeks. <strong>Per rep</strong> = count / reps, for the whole
+            period. These three are rounded up to one decimal.
+          </li>
+          <li><strong>Full cycle</strong> = the days between every pair of stages, added up. A blank counts as 0.</li>
+          <li>
+            <strong>Create by</strong> = the last day of the period, minus the days from that stage
+            to the won deal. It is the latest date the last of that stage's volume can exist and
+            still close inside the period. Most of the volume has to exist earlier than that.
+          </li>
+          <li>
+            <strong>Sources</strong>: each source gets its share of the revenue target and is worked
+            back on its own, with the main rates or its own. A stage's total is the sum across
+            sources. Shares that add up to less than 100% leave the rest at the main rates.
+          </li>
+          <li>
+            <strong>Sensitivity</strong>: one step's rate is moved up and down by the number of
+            points you set, in every source at once, and the top of the funnel is worked out again.
+            The step that matters most is the one where the same gain cuts the top of the funnel
+            the most.
+          </li>
+          <li>
+            <strong>What if</strong>: the same math with the rates and deal size you changed. A
+            source with its own rates moves by the same number of points as the main rate did.
+          </li>
+          <li><strong>Change</strong> = one shown count minus the other shown count.</li>
+        </ul>
+      </section>
+
+      <section id="limits" class="panel no-print" aria-labelledby="limits-title">
+        <h2 id="limits-title">Limits</h2>
+        <ul class="plain">
+          <li>It is arithmetic, not a forecast. The answer is only as good as the rates you type.</li>
+          <li>There is no data about other companies in it. No rate on this page is a benchmark.</li>
+          <li>Every deal is treated as the average size, and every stage as taking its average days. Real deals vary.</li>
+          <li>Rates are treated as fixed. In practice a rate often drops when volume is pushed up.</li>
+          <li>The revenue target is all new deals. It does not know about pipeline you already have, renewals or expansion.</li>
+          <li>Create by dates count calendar days, not working days, and take no account of holidays.</li>
+          <li>Nothing is saved. Close or reload the page and the numbers are gone, unless you copied a link or downloaded a file.</li>
+        </ul>
+      </section>
+
+      <footer>
+        <p>
+          Want this worked out from your own CRM history?
+          <a href="https://seankhenry.com/?intent=project#contact" rel="noopener">Talk to Sean Henry</a>.
+        </p>
+        <p>
+          <a href="https://github.com/shenrydev/reverse-funnel-calculator" rel="noopener">Source on GitHub</a>
+          · MIT license · No cookies, no analytics
+        </p>
+      </footer>
+    </main>
+
+    <script src="funnel.js"></script>
+    <script src="share.js"></script>
+    <script src="csv.js"></script>
+    <script src="report.js"></script>
+    <script src="chart.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
