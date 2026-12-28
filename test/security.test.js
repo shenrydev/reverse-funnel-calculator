@@ -1,0 +1,927 @@
+// Guards the promises in SECURITY.md so a later change cannot quietly break them.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const root = path.join(__dirname, "..");
+const read = (name) => fs.readFileSync(path.join(root, name), "utf8");
+const scripts = ["guard.js", "funnel.js", "share.js", "csv.js", "report.js", "chart.js", "app.js"];
+const html = read("index.html");
+const F = require("../funnel.js");
+
+const TODAY = "2026-12-28";
+const PAGE = "https://shenrydev.github.io/reverse-funnel-calculator/";
+const EXAMPLE_LINK =
+  "#v=1&t=500000&p=quarter&d=2027-01-01&a=18000&n=4&k=5&s=Lead:25:5,Qualified%20lead:40:10,Meeting:50:21,Opportunity:22:60,Closed%20won::" +
+  "&c=Inbound:50:0:///,Outbound:30:1:10/30/50/20,Partner:20:0:///&w=:///27";
+
+// Every file in the project, apart from what git and the editor keep.
+function listFiles(dir, prefix) {
+  let found = [];
+  fs.readdirSync(dir, { withFileTypes: true }).forEach((entry) => {
+    if (entry.name === ".git" || entry.name === "node_modules") return;
+    const name = prefix ? prefix + "/" + entry.name : entry.name;
+    if (entry.isDirectory()) found = found.concat(listFiles(path.join(dir, entry.name), name));
+    else found.push(name);
+  });
+  return found.sort();
+}
+const files = listFiles(root, "");
+const textFiles = files.filter((name) => !/\.png$/.test(name));
+
+test("the page forbids all network requests and unsafe script sinks", () => {
+  const policy = html.match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/)[1];
+  assert.match(policy, /default-src 'none'/);
+  assert.match(policy, /script-src 'self'(;|$)/);
+  assert.match(policy, /require-trusted-types-for 'script'/);
+  assert.doesNotMatch(policy, /unsafe-inline|unsafe-eval|https?:|\*/);
+});
+
+test("the policy is exactly the one the series uses, with nothing loosened", () => {
+  const policy = html.match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/)[1];
+  assert.equal(
+    policy,
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'"
+  );
+  assert.equal(html.match(/Content-Security-Policy/g).length, 1);
+});
+
+test("the policy allows no connections, frames, fonts, media or objects", () => {
+  const policy = html.match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/)[1];
+  assert.doesNotMatch(policy, /connect-src|frame-src|child-src|font-src|media-src|object-src|worker-src|manifest-src/);
+});
+
+test("the policy comes before anything the page loads", () => {
+  assert.ok(html.indexOf("Content-Security-Policy") < html.indexOf("<link"));
+  assert.ok(html.indexOf("Content-Security-Policy") < html.indexOf("<script"));
+});
+
+test("the page sends no referrer when a link is followed", () => {
+  assert.match(html, /<meta name="referrer" content="no-referrer" \/>/);
+});
+
+test("the page loads nothing from another site", () => {
+  const loaded = [...html.matchAll(/<(?:script|link|img|iframe)[^>]*\s(?:src|href)="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(loaded.length > 0);
+  for (const url of loaded) assert.doesNotMatch(url, /^(https?:)?\/\//, `${url} is loaded from another site`);
+});
+
+test("everything the page loads is a file in the project", () => {
+  const loaded = [...html.matchAll(/<(?:script|link)[^>]*\s(?:src|href)="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(loaded, ["style.css"].concat(scripts));
+  loaded.forEach((name) => assert.ok(files.includes(name), name));
+});
+
+test("the page has no images, frames, forms that post, or embedded objects", () => {
+  assert.doesNotMatch(html, /<(img|iframe|object|embed|video|audio|source|base)\b/i);
+  assert.doesNotMatch(html, /\saction\s*=|\smethod\s*=|<input[^>]*type="(submit|file|hidden)"/i);
+});
+
+test("the page has no inline scripts, handlers, or styles", () => {
+  assert.doesNotMatch(html, /<script(?![^>]*\ssrc=)[^>]*>/);
+  assert.doesNotMatch(html, /\son[a-z]+\s*=/i);
+  assert.doesNotMatch(html, /\sstyle\s*=|<style/i);
+});
+
+test("the frame guard runs before every other script", () => {
+  const order = [...html.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(order, scripts);
+  assert.ok(html.indexOf('<script src="guard.js">') < html.indexOf("<body"));
+});
+
+test("the page stays hidden until the frame guard says it is the top page", () => {
+  const css = read("style.css");
+  assert.match(css, /main \{\s*visibility: hidden;\s*\}/);
+  assert.match(css, /\.ready main \{\s*visibility: visible;\s*\}/);
+  assert.match(css, /\.framed main \{\s*display: none;\s*\}/);
+  assert.match(read("guard.js"), /framed = window\.top !== window\.self/);
+});
+
+test("the frame guard hides the page when it is framed and shows it when it is not", () => {
+  const run = (top, self) => {
+    const document = { documentElement: { className: "" } };
+    const window = { self };
+    Object.defineProperty(window, "top", { get: top });
+    vm.runInNewContext(read("guard.js"), { window, document });
+    return document.documentElement.className;
+  };
+  const self = {};
+  assert.equal(run(() => self, self), "ready");
+  assert.equal(run(() => ({}), self), "framed");
+  assert.equal(
+    run(() => {
+      throw new Error("blocked");
+    }, self),
+    "framed"
+  );
+});
+
+test("scripts never build HTML from text, run text as code, store data, or call out", () => {
+  const banned =
+    /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\s*\(|new Function|localStorage|sessionStorage|indexedDB|document\.cookie|\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts|\bimport\s*\(/;
+  for (const name of scripts) assert.doesNotMatch(read(name), banned, `${name} uses a banned API`);
+  assert.doesNotMatch(html, banned);
+});
+
+test("scripts open no windows, workers, sockets or channels", () => {
+  const banned =
+    /window\.open|postMessage|new Worker|SharedWorker|serviceWorker|RTCPeerConnection|BroadcastChannel|new Image|\.src\s*=|setAttribute\(\s*["']src["']|require\s*\(/;
+  for (const name of scripts) assert.doesNotMatch(read(name), banned, `${name} uses a banned API`);
+});
+
+test("scripts never run a string on a timer", () => {
+  for (const name of scripts) {
+    assert.doesNotMatch(read(name), /set(Timeout|Interval)\(\s*["'`]/, name);
+    assert.doesNotMatch(read(name), /setInterval/, name);
+  }
+});
+
+test("scripts never set inline styles, which the policy would block", () => {
+  const banned = /\.style\b|cssText|setAttribute\(\s*["']style["']|createElement\(\s*["']style["']\)/;
+  for (const name of scripts) assert.doesNotMatch(read(name), banned, `${name} sets a style from script`);
+});
+
+test("text is only ever placed on the page as plain text", () => {
+  const app = read("app.js");
+  // Every node is built by one helper that sets textContent.
+  assert.match(app, /node\.textContent = text/);
+  for (const name of scripts) {
+    assert.doesNotMatch(read(name), /createContextualFragment|DOMParser|srcdoc|\.setHTML|document\.execCommand\(\s*["']insertHTML|createHTML|trustedTypes/, name);
+  }
+});
+
+test("only the page script, the chart and the frame guard touch the page", () => {
+  ["funnel.js", "share.js", "csv.js", "report.js"].forEach((name) => {
+    assert.doesNotMatch(read(name), /\bdocument\b|\bwindow\b|\bnavigator\b|\blocation\b|\bhistory\b/, name);
+  });
+});
+
+test("the math reads the clock nowhere: today is handed to it", () => {
+  ["funnel.js", "share.js", "csv.js", "report.js", "chart.js"].forEach((name) => {
+    assert.doesNotMatch(read(name), /new Date\(\s*\)|Date\.now|performance\.now/, name);
+  });
+  assert.equal(read("app.js").match(/new Date\(\)/g).length, 1);
+});
+
+test("nothing uses the device's locale, so the same inputs give the same text everywhere", () => {
+  for (const name of scripts) assert.doesNotMatch(read(name), /toLocale|Intl\./, name);
+});
+
+test("a shared link is read by one function that only accepts the fixed format", () => {
+  const app = read("app.js");
+  const reader = app.slice(app.indexOf("function readHash()"), app.indexOf("applyState(Calc.emptyState(todayIso()));"));
+  assert.ok(reader.length > 0);
+  // The fragment goes straight to the strict reader and nowhere else.
+  assert.match(reader, /var state = Share\.decode\(location\.hash\);/);
+  assert.match(reader, /if \(state === null\) return false;/);
+  assert.equal(app.match(/location\.hash/g).length, 1);
+  assert.doesNotMatch(app, /location\.search|URLSearchParams|decodeURI|unescape|document\.referrer|document\.URL|window\.name/);
+  // The strict reader checks every number and every name against a fixed pattern.
+  const share = read("share.js");
+  assert.match(share, /var NUMBER = \/\^\(\\d\{1,15\}\(\\\.\\d\{1,6\}\)\?\)\?\$\/;/);
+  assert.match(share, /var NAME = \/\^\[A-Za-z0-9\\-_\.!~\*'\(\)%\]\{0,480\}\$\/;/);
+  assert.match(share, /if \(typeof fragment !== "string" \|\| fragment\.length > MAX_LENGTH\) return null;/);
+  assert.equal(share.match(/decodeURIComponent\(/g).length, 1);
+});
+
+test("inputs are made well formed again before anything is put on the page", () => {
+  const app = read("app.js");
+  const apply = app.slice(app.indexOf("function applyState("), app.indexOf("function readForm("));
+  assert.match(apply, /var state = Calc\.normalize\(input\);/);
+  assert.equal(app.match(/\.checked = /g).length, 1);
+  assert.equal(app.match(/Calc\.normalize\(/g).length, 2);
+});
+
+test("typing never changes the address, so the numbers stay out of browser history", () => {
+  const app = read("app.js");
+  assert.doesNotMatch(app, /pushState|location\.hash\s*=|location\.href\s*=|location\.assign|location\.replace|location\s*=/);
+  // The one allowed use removes a link's inputs from the address after reading them.
+  assert.equal(app.match(/replaceState/g).length, 1);
+  assert.match(app, /replaceState\(null, "", location\.href\.split\("#"\)\[0\]\)/);
+  for (const name of scripts.filter((item) => item !== "app.js")) assert.doesNotMatch(read(name), /replaceState|pushState|location/, name);
+});
+
+test("the page has no link that jumps to a part of itself, which would change the address", () => {
+  assert.doesNotMatch(html, /href="#/);
+});
+
+test("the link is only built when its button is pressed", () => {
+  const app = read("app.js");
+  assert.equal(app.match(/inputsLink\(\)/g).length, 2);
+  const builder = app.slice(app.indexOf("function inputsLink()"), app.indexOf("function readHash()"));
+  assert.match(builder, /return location\.href\.split\("#"\)\[0\] \+ "#" \+ Share\.encode\(readForm\(\)\);/);
+  assert.equal(app.match(/Share\.encode\(/g).length, 1);
+});
+
+test("the only web address a script puts in a link is a file it just built", () => {
+  const app = read("app.js");
+  assert.deepEqual(app.match(/\.href = [^;]+;/g), [".href = url;"]);
+  assert.match(app, /var url = URL\.createObjectURL\(blob\);/);
+  for (const name of scripts.filter((item) => item !== "app.js")) assert.doesNotMatch(read(name), /\.href\b/, name);
+});
+
+test("the page itself links to three fixed places, each with rel noopener", () => {
+  const links = [...html.matchAll(/<a\s([^>]*)>/g)].map((m) => m[1]);
+  assert.deepEqual(
+    links.map((attrs) => attrs.match(/href="([^"]+)"/)[1]),
+    [PAGE, "https://seankhenry.com/?intent=project#contact", "https://github.com/shenrydev/reverse-funnel-calculator"]
+  );
+  links.forEach((attrs) => assert.match(attrs, /rel="noopener"/));
+  assert.doesNotMatch(html, /target="_blank"/);
+});
+
+test("the download is saved by one function under one fixed name", () => {
+  const app = read("app.js");
+  assert.equal(app.match(/\.download = /g).length, 1);
+  assert.match(app, /link\.download = fileName;/);
+  assert.match(app, /var CSV_NAME = "reverse-funnel-stages\.csv";/);
+  assert.equal(app.match(/saveFile\(/g).length, 2);
+  assert.equal(app.match(/new Blob\(/g).length, 1);
+});
+
+test("the CSV download goes through the writer that makes formula cells safe", () => {
+  const app = read("app.js");
+  assert.match(app, /saveFile\("\\ufeff" \+ Csv\.serialize\(rows\), "text\/csv;charset=utf-8", CSV_NAME/);
+  assert.equal(app.match(/Csv\./g).length, 1);
+  assert.match(read("csv.js"), /return \/\^\[=\+\\-@\\t\\r\]\/\.test\(text\) \? "'" \+ text : text;/);
+});
+
+test("the page writes to the clipboard when asked and never reads it", () => {
+  for (const name of scripts) assert.doesNotMatch(read(name), /readText|clipboard\.read|["']paste["']/, name);
+  assert.equal(read("app.js").match(/clipboard\.writeText\(/g).length, 1);
+});
+
+test("the only attributes a script sets are a fixed, harmless few", () => {
+  const allowed = ["for", "role", "aria-label", "inputmode", "scope", "readonly"];
+  const names = [];
+  ["app.js", "chart.js"].forEach((name) => {
+    [...read(name).matchAll(/setAttribute\(\s*"([^"]+)"/g)].forEach((m) => names.push(m[1]));
+  });
+  assert.ok(names.length > 0);
+  names.forEach((name) => assert.ok(allowed.includes(name), `setAttribute("${name}")`));
+});
+
+test("the chart sets its own attributes from a fixed list and its widths from clamped numbers", () => {
+  const chart = read("chart.js");
+  assert.match(chart, /function clamp\(share\)/);
+  assert.match(chart, /var width = clamp\(\(stage\.count \/ largest\) \* 100\);/);
+  assert.match(chart, /var other = clamp\(\(stage\.other \/ largest\) \* 100\);/);
+  const keys = [...chart.matchAll(/[{,]\s*"?([a-zA-Z-]+[a-zA-Z0-9]*)"?:/g)].map((m) => m[1]);
+  const allowed = ["class", "viewBox", "preserveAspectRatio", "aria-hidden", "focusable", "x", "y", "width", "height", "draw"];
+  keys.forEach((key) => assert.ok(allowed.includes(key), `chart attribute ${key}`));
+});
+
+test("there are no dependencies to compromise", () => {
+  const pkg = JSON.parse(read("package.json"));
+  assert.equal(pkg.dependencies, undefined);
+  assert.equal(pkg.devDependencies, undefined);
+  assert.equal(pkg.optionalDependencies, undefined);
+  assert.equal(pkg.peerDependencies, undefined);
+  assert.deepEqual(pkg.scripts, { test: "node --test" });
+  assert.deepEqual(Object.keys(pkg).sort(), ["description", "license", "name", "private", "scripts", "version"]);
+});
+
+test("there is no lock file, no installed package folder and no build output", () => {
+  ["package-lock.json", "yarn.lock", "pnpm-lock.yaml", "node_modules", "dist", "build"].forEach((name) => {
+    assert.equal(fs.existsSync(path.join(root, name)), false, name);
+  });
+});
+
+test("the list of files in the project is pinned", () => {
+  assert.deepEqual(files, [
+    ".gitattributes",
+    ".github/ISSUE_TEMPLATE/bug_report.md",
+    ".github/ISSUE_TEMPLATE/config.yml",
+    ".github/ISSUE_TEMPLATE/feature_request.md",
+    ".github/dependabot.yml",
+    ".github/workflows/test.yml",
+    "CONTRIBUTING.md",
+    "LICENSE",
+    "README.md",
+    "SECURITY.md",
+    "app.js",
+    "chart.js",
+    "csv.js",
+    "funnel.js",
+    "guard.js",
+    "index.html",
+    "package.json",
+    "report.js",
+    "screenshot.png",
+    "share.js",
+    "style.css",
+    "test/csv.test.js",
+    "test/funnel.test.js",
+    "test/report.test.js",
+    "test/security.test.js",
+    "test/share.test.js",
+  ]);
+});
+
+test("the tests load only Node's own modules and the project's own files", () => {
+  files.filter((name) => name.startsWith("test/")).forEach((name) => {
+    [...read(name).matchAll(/require\("([^"]+)"\)/g)].forEach((m) => {
+      assert.match(m[1], /^(node:(test|assert\/strict|fs|path|vm)|\.\.\/[a-z]+\.js)$/, `${name} requires ${m[1]}`);
+    });
+  });
+});
+
+test("the test workflow is pinned to a commit, read-only, and runs on Linux and Windows", () => {
+  const workflow = read(".github/workflows/test.yml");
+  const uses = [...workflow.matchAll(/uses:\s*(\S+)/g)].map((m) => m[1]);
+  assert.equal(uses.length, 1);
+  assert.match(uses[0], /^actions\/checkout@[0-9a-f]{40}$/);
+  assert.match(workflow, /permissions:\s*\n\s*contents: read/);
+  assert.match(workflow, /persist-credentials: false/);
+  assert.match(workflow, /os: \[ubuntu-latest, windows-latest\]/);
+  assert.match(workflow, /- run: node --test/);
+});
+
+test("no file in the project has a long dash", () => {
+  for (const name of textFiles) {
+    const text = read(name);
+    assert.ok(!text.includes(String.fromCharCode(0x2014)), `${name} has an em dash`);
+    assert.ok(!text.includes(String.fromCharCode(0x2013)), `${name} has an en dash`);
+  }
+});
+
+test("no file name has a character that Windows refuses", () => {
+  files.forEach((name) => assert.match(name, /^[A-Za-z0-9._\/-]+$/, name));
+});
+
+test("the styles set no fixed width that could push a narrow screen sideways", () => {
+  const css = read("style.css");
+  assert.doesNotMatch(css, /(^|[\s;{])(min-)?width:\s*\d{3,}px/);
+  assert.doesNotMatch(css, /@import|url\(|expression\(|javascript:/i);
+});
+
+test("every control on the page has a label, and every button has words on it", () => {
+  const ids = [...html.matchAll(/<(?:input|select|textarea|progress)\b[^>]*\sid="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(ids, ["target", "deal", "period", "start", "reps", "whatif-deal", "points", "copy-text"]);
+  ids.forEach((id) => assert.match(html, new RegExp(`<label for="${id}"`), `${id} has no label`));
+  const buttons = [...html.matchAll(/<button\b[^>]*>([^<]*)<\/button>/g)];
+  assert.equal(buttons.length, 8);
+  buttons.forEach((m) => {
+    assert.ok(m[1].trim().length > 3, m[0]);
+    assert.match(m[0], /type="button"/);
+  });
+});
+
+test("every table that can scroll sideways can be reached and scrolled from the keyboard", () => {
+  const wraps = [...html.matchAll(/<div\b([^>]*class="table-wrap"[^>]*)>/g)].map((m) => m[1]);
+  assert.equal(wraps.length, 5);
+  wraps.forEach((attrs) => {
+    assert.match(attrs, /tabindex="0"/);
+    assert.match(attrs, /role="region"/);
+    assert.match(attrs, /aria-labelledby="[a-z-]+"/);
+  });
+  assert.equal(html.match(/<table\b/g).length, 5);
+  assert.match(html, /<div id="chart" class="funnel-chart" role="img"><\/div>/);
+});
+
+test("no id is used twice on the page", () => {
+  const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(new Set(ids).size, ids.length);
+});
+
+test("the page says in plain words that it is not a forecast and not a benchmark", () => {
+  assert.match(html.replace(/\s+/g, " "), /This is planning arithmetic from your own numbers\. It is not a forecast and it is not a benchmark\./);
+  assert.match(html.replace(/\s+/g, " "), /These are example numbers\. They are made up, not typical figures\. Replace them with your own\./);
+});
+
+test("the page and the docs carry no prices and no sales pitch beyond the one footer line", () => {
+  for (const name of ["index.html", "README.md", "SECURITY.md", "CONTRIBUTING.md"]) {
+    assert.doesNotMatch(read(name), /hire me|book a call|pricing|\$\d|per seat|subscription|discount|limited time/i, name);
+  }
+  assert.equal(html.match(/Talk to Sean Henry/g).length, 1);
+});
+
+test("no file states a statistic or an industry figure as fact", () => {
+  for (const name of textFiles.filter((item) => !item.startsWith("test/"))) {
+    assert.doesNotMatch(read(name), /industry (average|standard)|studies show|research shows|according to|on average, (companies|teams)|best in class|top performers/i, name);
+  }
+});
+
+// A stand-in for the page, with just enough of the DOM to run the page's
+// scripts in Node. It records every element the scripts make and every
+// attribute they set, so the tests below can check where text ends up.
+// Today is always 2026-12-28 in it.
+function openPage(hash) {
+  const made = [];
+  const downloads = [];
+  const blobs = new Map();
+  const byId = {};
+  const copied = [];
+  class Node {
+    constructor(tag) {
+      this.tagName = tag;
+      this.children = [];
+      this.attributes = {};
+      this.listeners = {};
+      this.text = "";
+      this.value = "";
+      this.checked = false;
+      this.hidden = false;
+      this.disabled = false;
+      this.className = "";
+      made.push(this);
+    }
+    set id(value) {
+      this.idValue = value;
+      byId[value] = this;
+    }
+    get id() {
+      return this.idValue;
+    }
+    set textContent(value) {
+      this.children = [];
+      this.text = String(value);
+    }
+    get textContent() {
+      return this.text + this.children.map((child) => child.textContent).join("");
+    }
+    get firstChild() {
+      return this.children[0] || null;
+    }
+    appendChild(child) {
+      this.children.push(child);
+      return child;
+    }
+    removeChild(child) {
+      this.children = this.children.filter((item) => item !== child);
+    }
+    setAttribute(name, value) {
+      this.attributes[name] = String(value);
+    }
+    addEventListener(type, handler) {
+      (this.listeners[type] = this.listeners[type] || []).push(handler);
+    }
+    fire(type) {
+      (this.listeners[type] || []).forEach((handler) => handler({ target: this }));
+    }
+    focus() {
+      context.focused = this.id;
+    }
+    select() {}
+    click() {
+      if (this.tagName === "a") downloads.push({ name: this.download, text: blobs.get(this.href) });
+      else if (!this.disabled) this.fire("click");
+    }
+  }
+  // The elements index.html already holds.
+  [...html.matchAll(/<([a-z0-9]+)\b[^>]*\sid="([^"]+)"/g)].forEach((m) => {
+    new Node(m[1]).id = m[2];
+  });
+  const location = { href: PAGE + (hash || ""), hash: hash || "" };
+  const replaced = [];
+  const windowListeners = {};
+  class FixedDate extends Date {
+    constructor(...args) {
+      if (args.length === 0) super(2026, 11, 28, 12);
+      else super(...args);
+    }
+  }
+  const context = {
+    document: {
+      body: new Node("body"),
+      getElementById: (id) => byId[id] || null,
+      createElement: (tag) => new Node(tag),
+      createElementNS: (ns, tag) => new Node(tag),
+      createTextNode: (text) => {
+        const node = new Node("#text");
+        node.text = String(text);
+        return node;
+      },
+      execCommand: () => false,
+    },
+    location,
+    history: {
+      replaceState: (state, title, url) => {
+        replaced.push(url);
+        location.href = url;
+        location.hash = "";
+      },
+    },
+    navigator: { clipboard: { writeText: (text) => (copied.push(text), { then: (done) => done() }) } },
+    setTimeout: () => 0,
+    Date: FixedDate,
+    Blob: function (parts) {
+      this.text = parts.join("");
+    },
+    URL: {
+      createObjectURL: (blob) => {
+        const url = "blob:" + blobs.size;
+        blobs.set(url, blob.text);
+        return url;
+      },
+      revokeObjectURL: () => {},
+    },
+    focused: null,
+  };
+  context.window = context;
+  context.globalThis = context;
+  context.addEventListener = (type, handler) => (windowListeners[type] = handler);
+  context.print = () => {};
+  vm.createContext(context);
+  scripts.slice(1).forEach((name) => vm.runInContext(read(name), context, { filename: name }));
+  const get = (id) => byId[id];
+  const text = (id) => get(id).textContent;
+  const rows = (id) => get(id).children.map((row) => row.children.map((cell) => cell.textContent));
+  return {
+    get,
+    text,
+    rows,
+    made,
+    downloads,
+    copied,
+    replaced,
+    location,
+    focused: () => context.focused,
+    click: (id) => get(id).click(),
+    // Types into a field the way a person would: the value changes, then the form hears about it.
+    type: (id, value) => {
+      get(id).value = value;
+      get("inputs").fire("input");
+    },
+    tick: (id, on) => {
+      get(id).checked = on;
+      get("inputs").fire("change");
+    },
+    stageNames: () => get("stages").children.map((row) => row.children[0].children[1].value),
+    openLink: (fragment) => {
+      location.hash = fragment;
+      location.href = location.href.split("#")[0] + fragment;
+      windowListeners.hashchange();
+    },
+  };
+}
+
+test("a fresh page has the five example stage names, no numbers, and says what is missing", () => {
+  const page = openPage();
+  assert.deepEqual(page.stageNames(), ["Lead", "Qualified lead", "Meeting", "Opportunity", "Closed won"]);
+  assert.equal(page.get("target").value, "");
+  assert.equal(page.get("period").value, "quarter");
+  assert.equal(page.get("start").value, "2027-01-01");
+  assert.equal(page.get("points").value, "5");
+  assert.equal(page.text("deals"), "No figure yet");
+  assert.equal(page.get("problems-block").hidden, false);
+  assert.equal(page.get("problems").children.length, 6);
+  assert.equal(page.get("example-note").hidden, true);
+  assert.equal(page.get("split-block").hidden, true);
+  assert.equal(page.get("whatif-block").hidden, true);
+  assert.deepEqual(page.replaced, []);
+});
+
+test("the example fills the page with the figures the math tests expect", () => {
+  const page = openPage();
+  page.click("load-example");
+  assert.equal(page.text("deals"), "28");
+  assert.equal(page.text("deals-note"), "500,000 / 18,000 = 27.7778, rounded up to 28 because part of a deal cannot be closed.");
+  assert.equal(page.text("basis"), "Revenue target 500,000 in one quarter, from Jan 1, 2027 to Mar 31, 2027. Average deal size 18,000. Reps: 4.");
+  assert.equal(page.text("top-line"), "Lead count needed at the top of the funnel: 4,546. Full cycle from Lead to Closed won: 96 days.");
+  assert.deepEqual(page.rows("stage-rows"), [
+    ["Lead", "25%", "4,546", "1,515.2", "349.7", "1,136.4"],
+    ["Qualified lead", "40%", "720", "239.9", "55.4", "180"],
+    ["Meeting", "50%", "261", "86.8", "20.1", "65.1"],
+    ["Opportunity", "22%", "131", "43.4", "10.1", "32.6"],
+    ["Closed won", "", "28", "9.3", "2.2", "7"],
+  ]);
+  assert.deepEqual(page.rows("date-rows"), [
+    ["Lead", "5", "96", "Dec 25, 2026", "Already in the past, and before the period starts"],
+    ["Qualified lead", "10", "91", "Dec 30, 2026", "Before the period starts"],
+    ["Meeting", "21", "81", "Jan 9, 2027", ""],
+    ["Opportunity", "60", "60", "Jan 30, 2027", ""],
+    ["Closed won", "", "0", "Mar 31, 2027", ""],
+  ]);
+  assert.deepEqual(page.rows("split-head"), [["Stage", "Inbound (50%)", "Outbound (30%, own rates)", "Partner (20%)", "Total"]]);
+  assert.deepEqual(page.rows("split-rows")[0], ["Lead", "1,263", "2,778", "506", "4,546"]);
+  assert.deepEqual(page.rows("sens-rows")[0], ["Lead to Qualified lead", "25%", "7,766", "+3,220", "3,325", "-1,221"]);
+  assert.deepEqual(page.rows("whatif-rows")[0], ["Lead", "4,546", "3,663", "-883"]);
+  assert.equal(page.text("whatif-sentence"), "The what-if needs a Lead count of 3,663, which is 883 fewer than the base of 4,546.");
+  assert.equal(page.get("warnings").children.length, 3);
+  assert.equal(page.get("problems-block").hidden, true);
+  assert.equal(page.get("example-note").hidden, false);
+  assert.equal(page.get("split-details").open, true);
+  assert.equal(page.get("whatif-details").open, true);
+  assert.match(page.get("chart").attributes["aria-label"], /^Funnel chart of the count needed at each stage\. Lead: 4,546, what if 3,663\. /);
+  assert.match(page.get("chart").attributes["aria-label"], /Closed won: 28, what if 28\. The table below has the same figures\.$/);
+});
+
+test("the rows marked on the page are the flagged dates and the step that matters most", () => {
+  const page = openPage();
+  page.click("load-example");
+  assert.deepEqual(page.get("date-rows").children.map((row) => row.className), ["flagged", "flagged", "", "", ""]);
+  assert.deepEqual(page.get("sens-rows").children.map((row) => row.className), ["most", "", "", ""]);
+});
+
+test("typing updates the results at once and never touches the address", () => {
+  const page = openPage();
+  page.type("target", "100000");
+  page.type("deal", "8000");
+  assert.equal(page.text("deals"), "13");
+  assert.equal(page.text("deals-note"), "100,000 / 8,000 = 12.5, rounded up to 13 because part of a deal cannot be closed.");
+  page.type("stage-rate-3", "25");
+  assert.deepEqual(page.rows("stage-rows")[3], ["Opportunity", "25%", "50", "16.7", "3.9"]);
+  assert.equal(page.get("rep-head").hidden, true);
+  page.type("reps", "2");
+  assert.deepEqual(page.rows("stage-rows")[3], ["Opportunity", "25%", "50", "16.7", "3.9", "25"]);
+  assert.equal(page.get("problems").children.length, 3);
+  assert.deepEqual(page.replaced, []);
+  assert.equal(page.location.hash, "");
+  assert.equal(page.location.href, PAGE);
+});
+
+test("a rate of 0% shows no figure for the stages before it, and no NaN anywhere", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.type("stage-rate-1", "0");
+  assert.deepEqual(page.rows("stage-rows").map((row) => row[2]), ["Not available", "Not available", "261", "131", "28"]);
+  assert.equal(page.get("problems-block").hidden, false);
+  assert.match(page.get("problems").children[0].textContent, /^The rate from Qualified lead to Meeting is 0%, and at 0% no volume is ever enough\./);
+  assert.equal(page.get("sens-wrap").hidden, true);
+  assert.equal(page.text("sens-sentence"), "The sensitivity table needs a count for Lead first.");
+  page.made.forEach((node) => assert.doesNotMatch(node.text, /NaN|Infinity|undefined|null/));
+});
+
+test("renaming a stage renames it in the labels and the results", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.type("stage-name-0", "Signup");
+  assert.equal(page.text("stage-rate-label-0"), "Signup to Qualified lead rate (%)");
+  assert.equal(page.text("stage-days-label-0"), "Days from Signup to Qualified lead (optional)");
+  assert.equal(page.text("whatif-rate-label-0"), "What-if Signup to Qualified lead rate (%)");
+  assert.equal(page.text("source-rate-label-1-0"), "Outbound: Signup to Qualified lead rate (%)");
+  assert.equal(page.rows("stage-rows")[0][0], "Signup");
+  assert.equal(page.get("example-note").hidden, true);
+});
+
+test("a stage can be added up to eight and removed down to two, by button", () => {
+  const page = openPage();
+  page.click("add-stage");
+  assert.deepEqual(page.stageNames(), ["Lead", "Qualified lead", "Meeting", "Opportunity", "Stage 5", "Closed won"]);
+  assert.equal(page.focused(), "stage-name-4");
+  page.click("add-stage");
+  page.click("add-stage");
+  assert.equal(page.get("add-stage").disabled, true);
+  page.click("add-stage");
+  assert.equal(page.stageNames().length, 8);
+  const removeButton = (index) => page.get("stages").children[index].children.slice(-1)[0];
+  assert.equal(removeButton(0).textContent, "Remove stage 1");
+  for (let i = 0; i < 6; i++) removeButton(1).click();
+  assert.deepEqual(page.stageNames(), ["Lead", "Closed won"]);
+  assert.equal(removeButton(0).disabled, true);
+  assert.equal(removeButton(1).disabled, true);
+  removeButton(0).click();
+  assert.deepEqual(page.stageNames(), ["Lead", "Closed won"]);
+  assert.equal(page.get("add-stage").disabled, false);
+  assert.equal(page.focused(), "add-stage");
+});
+
+test("what was typed is kept when a stage is added or removed", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.click("add-stage");
+  assert.equal(page.get("stage-rate-0").value, "25");
+  assert.equal(page.get("stage-rate-4").value, "");
+  assert.equal(page.get("source-rate-1-3").value, "20");
+  assert.equal(page.get("whatif-rate-3").value, "27");
+  assert.equal(page.get("target").value, "500000");
+});
+
+test("a source can be added up to four, ticked for its own rates, and removed", () => {
+  const page = openPage();
+  for (let i = 0; i < 5; i++) page.click("add-source");
+  assert.equal(page.get("sources").children.length, 4);
+  assert.equal(page.get("add-source").disabled, true);
+  assert.equal(page.get("split-details").open, true);
+  assert.equal(page.get("source-rates-0").hidden, true);
+  page.tick("source-own-0", true);
+  assert.equal(page.get("source-rates-0").hidden, false);
+  assert.equal(page.get("source-rates-0").children.length, 4);
+  page.get("sources").children[3].children.slice(-1)[0].click();
+  assert.equal(page.get("sources").children.length, 3);
+  assert.equal(page.get("source-own-0").checked, true);
+  assert.equal(page.get("add-source").disabled, false);
+});
+
+test("every field a script builds has a label that points at it", () => {
+  const page = openPage();
+  page.click("load-example");
+  const inputs = [];
+  const walk = (node) => {
+    if (node.tagName === "input") inputs.push(node);
+    node.children.forEach(walk);
+  };
+  ["stages", "sources", "whatif-rates"].forEach((id) => walk(page.get(id)));
+  assert.equal(inputs.length, 5 + 8 + 3 * 3 + 3 * 4 + 4);
+  const labels = page.made.filter((node) => node.tagName === "label" && node.attributes.for);
+  inputs.forEach((input) => {
+    const label = labels.filter((item) => item.attributes.for === input.id).slice(-1)[0];
+    assert.ok(label, input.id);
+    assert.ok(label.textContent.length > 5, input.id);
+    assert.ok(["text", "number", "checkbox"].includes(input.type), input.id);
+  });
+});
+
+test("clearing takes every number away and leaves the five example names", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.click("clear");
+  assert.deepEqual(page.stageNames(), ["Lead", "Qualified lead", "Meeting", "Opportunity", "Closed won"]);
+  assert.equal(page.get("target").value + page.get("deal").value + page.get("reps").value + page.get("whatif-deal").value, "");
+  assert.equal(page.get("sources").children.length, 0);
+  assert.equal(page.text("deals"), "No figure yet");
+  assert.equal(page.get("example-note").hidden, true);
+});
+
+test("the copied link holds the inputs, and opening it restores them and cleans the address", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.click("copy-link");
+  assert.deepEqual(page.copied, [PAGE + EXAMPLE_LINK]);
+  assert.deepEqual(page.replaced, []);
+  const opened = openPage(EXAMPLE_LINK);
+  assert.equal(opened.text("deals"), "28");
+  assert.deepEqual(opened.rows("stage-rows")[0], ["Lead", "25%", "4,546", "1,515.2", "349.7", "1,136.4"]);
+  assert.equal(opened.get("source-own-1").checked, true);
+  assert.equal(opened.get("whatif-rate-3").value, "27");
+  assert.equal(opened.get("example-note").hidden, false);
+  // The inputs are taken out of the address once they are read.
+  assert.deepEqual(opened.replaced, [PAGE]);
+});
+
+test("a link pasted into a page that is already open replaces the inputs", () => {
+  const page = openPage();
+  page.type("target", "999");
+  page.openLink("#v=1&t=100000&p=month&d=2027-02-01&a=5000&n=&k=5&s=Opp:25:30,Won::");
+  assert.equal(page.get("target").value, "100000");
+  assert.equal(page.get("period").value, "month");
+  assert.deepEqual(page.stageNames(), ["Opp", "Won"]);
+  assert.deepEqual(page.rows("stage-rows"), [["Opp", "25%", "80", "80", "18.5"], ["Won", "", "20", "20", "4.7"]]);
+  assert.deepEqual(page.rows("date-rows")[0], ["Opp", "30", "30", "Jan 29, 2027", "Before the period starts"]);
+});
+
+for (const [name, fragment] of [
+  ["a script tag", "#<script>alert(1)</script>"],
+  ["a script tag after the version", "#v=1&t=<script>alert(document.domain)</script>"],
+  ["an image with a handler as a raw stage name", "#v=1&t=1&p=month&d=&a=1&n=&k=5&s=<img src=x onerror=alert(1)>:50:,B::"],
+  ["a javascript address", "#javascript:alert(1)"],
+  ["a prototype key", "#__proto__[x]=1&constructor[prototype][y]=2"],
+  ["nine stages", "#v=1&t=1&p=month&d=&a=1&n=&k=5&s=" + "A:50:,".repeat(8) + "B::"],
+  ["a rate that is not a number", "#v=1&t=1&p=month&d=&a=1&n=&k=5&s=A:fifty:,B::"],
+  ["a megabyte of text", "#v=1&t=" + "1".repeat(1000000)],
+  ["an ordinary anchor", "#results"],
+]) {
+  test(`a link with ${name} changes nothing on the page`, () => {
+    const page = openPage(fragment);
+    assert.deepEqual(page.stageNames(), ["Lead", "Qualified lead", "Meeting", "Opportunity", "Closed won"]);
+    assert.equal(page.get("target").value, "");
+    assert.deepEqual(page.replaced, []);
+    // No part of the fragment was written anywhere.
+    const marker = fragment.slice(1, 14);
+    page.made.forEach((node) => {
+      assert.ok(!node.text.includes(marker));
+      assert.ok(!String(node.value).includes(marker));
+      Object.keys(node.attributes).forEach((key) => assert.ok(!node.attributes[key].includes(marker)));
+    });
+    // The same link pasted into the open page, after typing, leaves what was typed alone.
+    page.type("target", "4242");
+    page.openLink(fragment);
+    assert.equal(page.get("target").value, "4242");
+  });
+}
+
+test("hostile stage and source names only ever land as plain text, escaped in Markdown and neutralized in the CSV", () => {
+  const stage = '=HYPERLINK("http://bad.example")<b>x</b>';
+  assert.equal(stage.length, 40);
+  const source = "<script>alert(1)</script>[x](y)";
+  // Arrives through a well formed link, which is the only way in besides typing.
+  const link = EXAMPLE_LINK.replace("s=Lead:", "s=" + encodeURIComponent(stage) + ":").replace("c=Inbound:", "c=" + encodeURIComponent(source) + ":");
+  const page = openPage(link);
+  assert.equal(page.get("stage-name-0").value, stage);
+  assert.equal(page.rows("stage-rows")[0][0], stage);
+  assert.equal(page.rows("split-head")[0][1], source + " (50%)");
+  page.made.forEach((node) => {
+    // Typed text is only ever a field's value, plain text, or the chart's description.
+    Object.keys(node.attributes).forEach((key) => {
+      if (key !== "aria-label") assert.ok(!/bad\.example|alert\(1\)/.test(node.attributes[key]), key);
+    });
+    assert.ok(node.href === undefined || !/bad\.example|alert/.test(String(node.href)));
+    assert.ok(!/bad\.example|alert/.test(String(node.id)));
+    assert.ok(!/bad\.example|alert/.test(node.className));
+  });
+  page.click("copy-summary");
+  const summary = page.copied[0];
+  assert.ok(summary.includes('| =HYPERLINK("http\\://bad.example")&lt;b&gt;x&lt;/b&gt; | 25% | 4,546 |'));
+  assert.ok(summary.includes("| &lt;script&gt;alert(1)&lt;/script&gt;\\[x\\](y) (50%) |"));
+  assert.doesNotMatch(summary, /<|>/);
+  page.click("save-csv");
+  assert.deepEqual(page.downloads.map((file) => file.name), ["reverse-funnel-stages.csv"]);
+  const lines = page.downloads[0].text.split("\r\n");
+  assert.equal(lines.length, 6);
+  assert.ok(lines[0].startsWith("\ufeffStage,Rate to next stage %,"));
+  assert.ok(lines[1].startsWith('"\'=HYPERLINK(""http://bad.example"")<b>x</b>",25,5,'), lines[1].slice(0, 60));
+});
+
+test("the download of the example is the file the CSV tests expect, with a byte order mark", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.click("save-csv");
+  const lines = page.downloads[0].text.split("\r\n");
+  assert.equal(lines[0].charCodeAt(0), 0xfeff);
+  assert.equal(lines[2], "Qualified lead,40,10,719.6969696969697,720,239.9,55.4,180,91,2026-12-30,Before the period starts,316,278,127,583,-137");
+});
+
+test("the copied summary of the example is the Markdown the report tests expect", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.click("copy-summary");
+  const Report = require("../report.js");
+  assert.equal(page.copied[0], Report.buildSummary(F.compute(F.example(TODAY), TODAY), F));
+  assert.ok(page.copied[0].startsWith("## Reverse Funnel Calculator\n"));
+});
+
+test("the page makes no link of its own, apart from the one that saves a file", () => {
+  const page = openPage(EXAMPLE_LINK);
+  page.click("copy-summary");
+  page.click("copy-link");
+  assert.equal(page.made.filter((node) => node.tagName === "a").length, 0);
+  page.click("save-csv");
+  const links = page.made.filter((node) => node.tagName === "a");
+  assert.equal(links.length, 1);
+  assert.match(links[0].href, /^blob:/);
+});
+
+test("the funnel's bars take their widths from numbers between 1 and 100, widest at the top", () => {
+  const page = openPage();
+  page.click("load-example");
+  const fills = page.made.filter((node) => node.tagName === "rect" && node.attributes.class === "bar-fill").slice(-5);
+  const widths = fills.map((node) => Number(node.attributes.width));
+  assert.deepEqual(widths, [100, 15.84, 5.74, 2.88, 1]);
+  fills.forEach((node, index) => assert.equal(Number(node.attributes.x), (100 - widths[index]) / 2));
+  const others = page.made.filter((node) => node.tagName === "rect" && node.attributes.class === "bar-other").slice(-5);
+  assert.deepEqual(others.map((node) => Number(node.attributes.width)), [80.58, 12.82, 4.64, 2.33, 1]);
+});
+
+// The numbers and links in the README are checked against the code, so the
+// docs cannot drift from what the page does.
+const readme = read("README.md");
+
+test("the README links the live demo and only known places", () => {
+  assert.ok(readme.includes("**[Try the live demo](" + PAGE + ")**"));
+  const links = [...readme.matchAll(/\]\((https?:\/\/[^)]+)\)/g)].map((m) => m[1]);
+  assert.ok(links.length > 20);
+  links.forEach((url) => assert.match(url, /^https:\/\/(seankhenry\.com(\/tools\/[a-z-]+)?|github\.com\/shenrydev\/[A-Za-z-]+(\/actions\/workflows\/test\.yml(\/badge\.svg)?)?|shenrydev\.github\.io\/reverse-funnel-calculator\/)$/, url));
+});
+
+test("the README lists the other tools in the series and leaves this one out", () => {
+  const start = readme.indexOf("## More free GTM tools");
+  const table = readme.slice(start, readme.indexOf("## Contributing"));
+  const rows = table.split("\n").filter((line) => /^\| \[/.test(line));
+  assert.equal(rows.length, 10);
+  rows.forEach((row) => {
+    assert.match(row, /^\| \[[^\]]+\]\(https:\/\/seankhenry\.com\/tools\/[a-z-]+\) \| [^|]+ \| \[Source\]\(https:\/\/github\.com\/shenrydev\/[A-Za-z-]+\) \|$/);
+  });
+  assert.ok(table.includes("[GTM Systems Scorecard](https://seankhenry.com/tools/gtm-systems-scorecard)"));
+  assert.ok(table.includes("[Source](https://github.com/shenrydev/GTM-Systems-Scorecard)"));
+  assert.doesNotMatch(table, /reverse-funnel/i);
+});
+
+test("the README's example figures match a real run", () => {
+  const result = F.compute(F.example(TODAY), TODAY);
+  result.stages.forEach((stage, index) => {
+    const whatIf = result.whatIf.stages[index];
+    const line = `| ${stage.name} | ${F.formatCount(stage.count)} | ${F.formatNumber(stage.perWeek, 1)} | ${F.formatDate(stage.createBy)} | ${F.formatCount(whatIf.count)} |`;
+    assert.ok(readme.includes(line), line);
+  });
+  assert.ok(readme.includes(result.dealsNote));
+  assert.ok(readme.includes(result.sensitivity.sentence));
+  assert.ok(readme.includes(result.whatIf.sentence));
+  assert.ok(readme.includes(`a full cycle of ${result.cycleDays} days against a period of ${result.period.days} days`));
+  result.split.sources.forEach((source) => {
+    assert.ok(readme.includes(`| ${source.name} | ${source.share}% | ${source.own ? "Its own" : "The main rates"} | ${F.formatCount(source.counts[0])} | ${F.formatCount(source.counts[4])} |`), source.name);
+  });
+});
+
+test("the README's limits on stages and sources match the code", () => {
+  assert.ok(readme.includes(`${F.MIN_STAGES} to ${F.MAX_STAGES} stages`));
+  assert.ok(readme.includes(`up to ${F.MAX_SOURCES} sources`));
+  assert.ok(readme.includes(`${F.MAX_NAME} characters`));
+});
+
+test("the README shows the screenshot, and the file is a real PNG", () => {
+  assert.match(readme, /\]\(screenshot\.png\)\]\(https:\/\/shenrydev\.github\.io\/reverse-funnel-calculator\/\)/);
+  const png = fs.readFileSync(path.join(root, "screenshot.png"));
+  assert.equal(png.subarray(1, 4).toString("latin1"), "PNG");
+  // The width is stored as four bytes at offset 16.
+  assert.equal(png.readUInt32BE(16), 1280);
+});
+
+test("SECURITY.md names every script the page loads, and the count it gives is right", () => {
+  const security = read("SECURITY.md");
+  ["index.html"].concat(scripts).forEach((name) => assert.ok(security.includes("`" + name + "`"), name));
+  assert.match(security, /It is eight small files/);
+  assert.equal(scripts.length + 1, 8);
+});
