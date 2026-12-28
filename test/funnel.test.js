@@ -875,6 +875,12 @@ test("a better close rate needs less at every stage before it", () => {
   assert.deepEqual(result.whatIf.stages.map((stage) => stage.count), [500, 100, 50, 20]);
   assert.deepEqual(result.whatIf.stages.map((stage) => stage.change), [-300, -60, -30, 0]);
   assert.equal(result.whatIf.sentence, "The what-if needs a Lead count of 500, which is 300 fewer than the base of 800.");
+  assert.equal(result.whatIf.changes, "Changed in the what-if: Opportunity to Closed won rate 25% to 40%.");
+});
+
+test("the what-if says in words what was changed, the deal size included", () => {
+  const result = run(simple({ whatIf: { deal: "6000", rates: ["30", "", ""] } }));
+  assert.equal(result.whatIf.changes, "Changed in the what-if: average deal size 5,000 to 6,000; Lead to Meeting rate 20% to 30%.");
 });
 
 test("a larger deal size in the what-if needs fewer deals", () => {

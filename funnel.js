@@ -608,7 +608,7 @@
     var typedWhatIf = !isBlank(state.whatIf.deal) || state.whatIf.rates.some(function (rate) {
       return !isBlank(rate);
     });
-    var whatIf = { active: false, deal: null, deals: null, dealsExact: null, rates: [], stages: [], sentence: "" };
+    var whatIf = { active: false, deal: null, deals: null, dealsExact: null, rates: [], stages: [], changes: "", sentence: "" };
     if (typedWhatIf) {
       var altDeal = deal.value;
       if (!isBlank(state.whatIf.deal)) {
@@ -646,6 +646,16 @@
         var before = stages[index].count;
         return { name: name, base: before, exact: alt.total[index], count: shown, change: shown === null || before === null ? null : shown - before };
       });
+      var changed = [];
+      if (!isBlank(state.whatIf.deal) && altDeal !== null) {
+        changed.push("average deal size " + (deal.value === null ? "not set" : formatNumber(deal.value)) + " to " + formatNumber(altDeal));
+      }
+      altMain.forEach(function (rate, index) {
+        if (!isBlank(state.whatIf.rates[index]) && rate.value !== null) {
+          changed.push(stepName(index) + " rate " + formatRate(main[index].value).replace("Not set", "not set") + " to " + formatRate(rate.value));
+        }
+      });
+      whatIf.changes = changed.length > 0 ? "Changed in the what-if: " + changed.join("; ") + "." : "";
       var first = whatIf.stages[0];
       if (first.change === null) whatIf.sentence = "The what-if cannot be compared at " + names[0] + " until the missing figures above are filled in.";
       else if (first.change === 0) whatIf.sentence = "The what-if needs the same " + names[0] + " count as the base: " + formatCount(first.count) + ".";

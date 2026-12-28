@@ -1,0 +1,240 @@
+// Tests for the Markdown summary in report.js.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const Report = require("../report.js");
+const F = require("../funnel.js");
+
+const TODAY = "2026-12-28";
+const summary = (state, today) => Report.buildSummary(F.compute(state, today || TODAY), F);
+const exampleText = () => summary(F.example(TODAY));
+const section = (text, title) => {
+  const start = text.indexOf("### " + title + "\n");
+  assert.ok(start >= 0, title);
+  const end = text.indexOf("\n### ", start + 4);
+  return text.slice(start, end < 0 ? text.length : end);
+};
+
+test("the summary opens with the title, the disclaimer and the basis", () => {
+  const lines = exampleText().split("\n");
+  assert.deepEqual(lines.slice(0, 5), [
+    "## Reverse Funnel Calculator",
+    "",
+    "This is planning arithmetic from the numbers typed in. It is not a forecast and it is not a benchmark.",
+    "",
+    "Revenue target 500,000 in one quarter, from Jan 1, 2027 to Mar 31, 2027. Average deal size 18,000. Reps: 4.",
+  ]);
+});
+
+test("the example's headline figures", () => {
+  const text = exampleText();
+  assert.ok(text.includes("- **Deals needed:** 28 (500,000 / 18,000 = 27.7778, rounded up to 28 because part of a deal cannot be closed)\n"));
+  assert.ok(text.includes("- **Lead count needed:** 4,546\n"));
+  assert.ok(text.includes("- **Full cycle:** 96 days from Lead to Closed won\n"));
+});
+
+test("the example's stage table", () => {
+  assert.equal(section(exampleText(), "Needed at each stage"), [
+    "### Needed at each stage",
+    "",
+    "| Stage | Rate to next stage | Needed | Per month | Per week | Per rep |",
+    "| --- | --- | --- | --- | --- | --- |",
+    "| Lead | 25% | 4,546 | 1,515.2 | 349.7 | 1,136.4 |",
+    "| Qualified lead | 40% | 720 | 239.9 | 55.4 | 180 |",
+    "| Meeting | 50% | 261 | 86.8 | 20.1 | 65.1 |",
+    "| Opportunity | 22% | 131 | 43.4 | 10.1 | 32.6 |",
+    "| Closed won |  | 28 | 9.3 | 2.2 | 7 |",
+    "",
+  ].join("\n"));
+});
+
+test("the example's create by table, with its notes", () => {
+  assert.equal(section(exampleText(), "Create by dates"), [
+    "### Create by dates",
+    "",
+    "The latest date each stage's volume must exist for the deals to close by Mar 31, 2027.",
+    "",
+    "| Stage | Days to next stage | Days before the period ends | Create by | Note |",
+    "| --- | --- | --- | --- | --- |",
+    "| Lead | 5 | 96 | Dec 25, 2026 | Already in the past, and before the period starts |",
+    "| Qualified lead | 10 | 91 | Dec 30, 2026 | Before the period starts |",
+    "| Meeting | 21 | 81 | Jan 9, 2027 |  |",
+    "| Opportunity | 60 | 60 | Jan 30, 2027 |  |",
+    "| Closed won |  | 0 | Mar 31, 2027 |  |",
+    "",
+  ].join("\n"));
+});
+
+test("the example's three warnings are listed", () => {
+  const lines = section(exampleText(), "Warnings").split("\n").filter((line) => line.startsWith("- "));
+  assert.equal(lines.length, 3);
+  assert.match(lines[0], /^- The full cycle is 96 days and the period is 90 days long\./);
+  assert.match(lines[1], /^- Must exist before the period starts on Jan 1, 2027: Lead \(by Dec 25, 2026\) and Qualified lead \(by Dec 30, 2026\)\./);
+  assert.match(lines[2], /^- Create by date already in the past: Lead \(Dec 25, 2026\)\./);
+});
+
+test("the example's source table", () => {
+  assert.equal(section(exampleText(), "By source"), [
+    "### By source",
+    "",
+    "| Stage | Inbound (50%) | Outbound (30%, own rates) | Partner (20%) | Total |",
+    "| --- | --- | --- | --- | --- |",
+    "| Lead | 1,263 | 2,778 | 506 | 4,546 |",
+    "| Qualified lead | 316 | 278 | 127 | 720 |",
+    "| Meeting | 127 | 84 | 51 | 261 |",
+    "| Opportunity | 64 | 42 | 26 | 131 |",
+    "| Closed won | 14 | 9 | 6 | 28 |",
+    "",
+  ].join("\n"));
+});
+
+test("the example's sensitivity table, with the sentence that names the step", () => {
+  assert.equal(section(exampleText(), "Sensitivity"), [
+    "### Sensitivity",
+    "",
+    "The step that matters most is Lead to Qualified lead. Raising it by 5 points in every source, from 25% to 30%, cuts the Lead count needed from 4,546 to 3,325, which is 1,221 fewer.",
+    "",
+    "| Step | Rate now | Lead at 5 points lower | Change | Lead at 5 points higher | Change |",
+    "| --- | --- | --- | --- | --- | --- |",
+    "| Lead to Qualified lead | 25% | 7,766 | +3,220 | 3,325 | -1,221 |",
+    "| Qualified lead to Meeting | 40% | 5,354 | +808 | 3,953 | -593 |",
+    "| Meeting to Opportunity | 50% | 5,051 | +505 | 4,133 | -413 |",
+    "| Opportunity to Closed won | 22% | 5,992 | +1,446 | 3,663 | -883 |",
+    "",
+  ].join("\n"));
+});
+
+test("the example's what-if table, and the summary ends with the rounding rule", () => {
+  assert.equal(section(exampleText(), "What if"), [
+    "### What if",
+    "",
+    "Changed in the what-if: Opportunity to Closed won rate 22% to 27%.",
+    "",
+    "The what-if needs a Lead count of 3,663, which is 883 fewer than the base of 4,546.",
+    "",
+    "| Stage | Base | What if | Change |",
+    "| --- | --- | --- | --- |",
+    "| Lead | 4,546 | 3,663 | -883 |",
+    "| Qualified lead | 720 | 583 | -137 |",
+    "| Meeting | 261 | 211 | -50 |",
+    "| Opportunity | 131 | 106 | -25 |",
+    "| Closed won | 28 | 28 | 0 |",
+    "",
+    Report.ROUNDING,
+    "",
+  ].join("\n"));
+});
+
+test("the example's sections come in a fixed order", () => {
+  const titles = exampleText().split("\n").filter((line) => line.startsWith("### "));
+  assert.deepEqual(titles, ["### Warnings", "### Needed at each stage", "### Create by dates", "### By source", "### Sensitivity", "### What if"]);
+});
+
+test("every table row in the example has the same number of cells as its header", () => {
+  let width = 0;
+  exampleText().split("\n").forEach((line) => {
+    if (!line.startsWith("| ")) {
+      width = 0;
+      return;
+    }
+    const cells = line.split(" | ").length;
+    if (width === 0) width = cells;
+    assert.equal(cells, width, line);
+  });
+});
+
+test("a blank page gives a summary that says what is missing, with no NaN in it", () => {
+  const text = summary(F.emptyState(TODAY));
+  assert.ok(text.includes("- **Deals needed:** Not available\n"));
+  assert.ok(text.includes("- **Lead count needed:** Not available\n"));
+  const missing = section(text, "What is missing").split("\n").filter((line) => line.startsWith("- "));
+  assert.equal(missing.length, 6);
+  assert.equal(missing[0], "- Enter a revenue target.");
+  assert.doesNotMatch(text, /NaN|null|undefined|Infinity/);
+  assert.doesNotMatch(text, /### (By source|What if)/);
+});
+
+test("with no reps the per rep column is left out", () => {
+  const state = F.example(TODAY);
+  state.reps = "";
+  const text = summary(state);
+  assert.ok(text.includes("| Stage | Rate to next stage | Needed | Per month | Per week |\n"));
+  assert.doesNotMatch(text.split("\n")[4], /Reps/);
+});
+
+test("with no start date the create by section is left out", () => {
+  const state = F.example(TODAY);
+  state.start = "";
+  const text = summary(state);
+  assert.doesNotMatch(text, /### Create by dates/);
+  assert.ok(text.includes("Revenue target 500,000 in one quarter. Average deal size 18,000."));
+});
+
+test("a missing rate shows as Not set and a missing count as Not available", () => {
+  const state = F.example(TODAY);
+  state.sources = [];
+  state.stages[1].rate = "";
+  const text = summary(state);
+  assert.ok(text.includes("| Lead | 25% | Not available | Not available | Not available | Not available |"));
+  assert.ok(text.includes("| Qualified lead | Not set | Not available |"));
+  assert.ok(text.includes("| Meeting | 50% | 253 |"));
+});
+
+for (const [name, escaped] of [
+  ["<script>alert(1)</script>", "&lt;script&gt;alert(1)&lt;/script&gt;"],
+  ["a | b", "a \\| b"],
+  ["[click](http://bad.example)", "\\[click\\](http\\://bad.example)"],
+  ["# Heading", "\\# Heading"],
+  ["**bold** _it_ `code`", "\\*\\*bold\\*\\* \\_it\\_ \\`code\\`"],
+  ["www.bad.example", "www\\.bad.example"],
+  ["back\\slash", "back\\\\slash"],
+  ["R&D", "R&amp;D"],
+  ["<img src=x onerror=alert(1)>", "&lt;img src=x onerror=alert(1)&gt;"],
+]) {
+  test(`a stage named ${JSON.stringify(name.slice(0, 16))} is escaped everywhere in the summary`, () => {
+    const state = F.example(TODAY);
+    state.stages[0].name = name;
+    state.sources[2].name = name;
+    const text = summary(state);
+    assert.ok(text.includes("| " + escaped + " | 25% | 4,546 |"), "stage table");
+    assert.ok(text.includes("- **" + escaped + " count needed:** 4,546"), "headline");
+    assert.ok(text.includes(" | " + escaped + " (20%) | Total |"), "source header");
+    assert.ok(text.includes("| " + escaped + " to Qualified lead | 25% |"), "sensitivity");
+    if (/[<>]/.test(name)) assert.doesNotMatch(text, /<|>/);
+    if (name.includes("|")) text.split("\n").filter((line) => line.startsWith("| ")).forEach((line) => assert.doesNotMatch(line.replace(/\\\|/g, ""), /a \| b/));
+  });
+}
+
+test("a name with line breaks cannot start a new line, a heading or a table row", () => {
+  const state = F.example(TODAY);
+  state.stages[0].name = "Lead\n## Injected\n| x | y |";
+  const text = summary(state);
+  assert.doesNotMatch(text, /^## Injected/m);
+  assert.equal(text.split("\n").filter((line) => line.startsWith("## ")).length, 1);
+});
+
+test("escapeMarkdown handles nothing, numbers and very long text", () => {
+  assert.equal(Report.escapeMarkdown(null), "");
+  assert.equal(Report.escapeMarkdown(undefined), "");
+  assert.equal(Report.escapeMarkdown(42), "42");
+  assert.equal(Report.escapeMarkdown("x".repeat(700)).length, 603);
+  assert.equal(Report.escapeMarkdown("abcdef", 3), "abc...");
+});
+
+test("a change is written with its sign, and a missing one in words", () => {
+  assert.equal(Report.signed(F, 3220), "+3,220");
+  assert.equal(Report.signed(F, -883), "-883");
+  assert.equal(Report.signed(F, 0), "0");
+  assert.equal(Report.signed(F, null), "Not available");
+});
+
+test("the basis line for a month with no reps and no date", () => {
+  const result = F.compute({ target: "1000", deal: "100", period: "month", stages: [{ name: "A", rate: "50" }, { name: "B" }] }, TODAY);
+  assert.equal(Report.basisLine(result, F), "Revenue target 1,000 in one month. Average deal size 100.");
+});
+
+test("the summary carries no long dash and ends with one line break", () => {
+  const text = exampleText();
+  assert.ok(!text.includes(String.fromCharCode(0x2014)) && !text.includes(String.fromCharCode(0x2013)));
+  assert.ok(text.endsWith(".\n") && !text.endsWith("\n\n"));
+});
