@@ -13,7 +13,7 @@ All of the math lives in `funnel.js`, which has no page code in it. The README s
 
 - Work at full precision. Round a count up only when it is shown, and never round from an already rounded figure.
 - No statistics, no industry benchmarks and no company names. The example's numbers are made up and say so.
-- A change to the link format in `share.js` changes what an old shared link means. Say so in the pull request.
+- A change to the link format in `share.js` changes what an old shared link means. Say so in the pull request. A new input goes in as an optional key, so links made before it keep loading.
 
 ## Rules for a change
 

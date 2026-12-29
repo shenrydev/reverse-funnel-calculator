@@ -13,9 +13,11 @@ const F = require("../funnel.js");
 
 const TODAY = "2026-12-28";
 const PAGE = "https://shenrydev.github.io/reverse-funnel-calculator/";
-const EXAMPLE_LINK =
+// The example's link as it was before monthly weights and costs existed, and as it is now.
+const OLD_EXAMPLE_LINK =
   "#v=1&t=500000&p=quarter&d=2027-01-01&a=18000&n=4&k=5&s=Lead:25:5,Qualified%20lead:40:10,Meeting:50:21,Opportunity:22:60,Closed%20won::" +
   "&c=Inbound:50:0:///,Outbound:30:1:10/30/50/20,Partner:20:0:///&w=:///27";
+const EXAMPLE_LINK = OLD_EXAMPLE_LINK + "&m=20/30/50&x=40:/60/";
 
 // Every file in the project, apart from what git and the editor keep.
 function listFiles(dir, prefix) {
@@ -357,9 +359,21 @@ test("the styles set no fixed width that could push a narrow screen sideways", (
   assert.doesNotMatch(css, /@import|url\(|expression\(|javascript:/i);
 });
 
+test("text that carries a typed name wraps, so one long word cannot push a narrow screen sideways", () => {
+  const css = read("style.css");
+  assert.match(css, /\.results p \{\s*overflow-wrap: anywhere;\s*\}/);
+  assert.match(css, /\.field label \{\s*overflow-wrap: anywhere;\s*\}/);
+  assert.match(css, /\.notes li \{[^}]*overflow-wrap: anywhere;/);
+  // Every paragraph a script fills with a name is inside the results.
+  const results = html.slice(html.indexOf('<section id="results"'), html.indexOf('<section id="how"'));
+  ["top-line", "sens-sentence", "whatif-changes", "whatif-sentence", "spend-sentence", "spend-whatif", "month-note"].forEach((id) => {
+    assert.match(results, new RegExp(`<p class="body" id="${id}">`), id);
+  });
+});
+
 test("every control on the page has a label, and every button has words on it", () => {
   const ids = [...html.matchAll(/<(?:input|select|textarea|progress)\b[^>]*\sid="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(ids, ["target", "deal", "period", "start", "reps", "whatif-deal", "points", "copy-text"]);
+  assert.deepEqual(ids, ["target", "deal", "period", "start", "reps", "whatif-deal", "cost", "points", "copy-text"]);
   ids.forEach((id) => assert.match(html, new RegExp(`<label for="${id}"`), `${id} has no label`));
   const buttons = [...html.matchAll(/<button\b[^>]*>([^<]*)<\/button>/g)];
   assert.equal(buttons.length, 8);
@@ -371,13 +385,13 @@ test("every control on the page has a label, and every button has words on it", 
 
 test("every table that can scroll sideways can be reached and scrolled from the keyboard", () => {
   const wraps = [...html.matchAll(/<div\b([^>]*class="table-wrap"[^>]*)>/g)].map((m) => m[1]);
-  assert.equal(wraps.length, 5);
+  assert.equal(wraps.length, 7);
   wraps.forEach((attrs) => {
     assert.match(attrs, /tabindex="0"/);
     assert.match(attrs, /role="region"/);
     assert.match(attrs, /aria-labelledby="[a-z-]+"/);
   });
-  assert.equal(html.match(/<table\b/g).length, 5);
+  assert.equal(html.match(/<table\b/g).length, 7);
   assert.match(html, /<div id="chart" class="funnel-chart" role="img"><\/div>/);
 });
 
@@ -714,8 +728,10 @@ test("every field a script builds has a label that points at it", () => {
     if (node.tagName === "input") inputs.push(node);
     node.children.forEach(walk);
   };
-  ["stages", "sources", "whatif-rates"].forEach((id) => walk(page.get(id)));
-  assert.equal(inputs.length, 5 + 8 + 3 * 3 + 3 * 4 + 4);
+  ["stages", "sources", "whatif-rates", "weights"].forEach((id) => walk(page.get(id)));
+  // Stage names, stage rates and days, each source's name, share, cost and tick,
+  // each source's own rates, the what-if rates and the three monthly weights.
+  assert.equal(inputs.length, 5 + 8 + 3 * 4 + 3 * 4 + 4 + 3);
   const labels = page.made.filter((node) => node.tagName === "label" && node.attributes.for);
   inputs.forEach((input) => {
     const label = labels.filter((item) => item.attributes.for === input.id).slice(-1)[0];
@@ -773,6 +789,11 @@ for (const [name, fragment] of [
   ["a rate that is not a number", "#v=1&t=1&p=month&d=&a=1&n=&k=5&s=A:fifty:,B::"],
   ["a megabyte of text", "#v=1&t=" + "1".repeat(1000000)],
   ["an ordinary anchor", "#results"],
+  ["weights that are markup", "#v=1&t=1&p=quarter&d=&a=1&n=&k=5&s=A:50:,B::&m=<img src=x onerror=alert(1)>/1/1"],
+  ["a negative weight", "#v=1&t=7&p=quarter&d=&a=1&n=&k=5&s=A:50:,B::&m=1/-1/1"],
+  ["weights on a one month period", "#v=1&t=7&p=month&d=&a=1&n=&k=5&s=A:50:,B::&m=1/1/1"],
+  ["a cost that is a script", "#v=1&t=7&p=quarter&d=&a=1&n=&k=5&s=A:50:,B::&x=<script>alert(1)</script>:"],
+  ["a cost for a source that is not there", "#v=1&t=7&p=quarter&d=&a=1&n=&k=5&s=A:50:,B::&x=5:6/7"],
 ]) {
   test(`a link with ${name} changes nothing on the page`, () => {
     const page = openPage(fragment);
@@ -820,7 +841,7 @@ test("hostile stage and source names only ever land as plain text, escaped in Ma
   page.click("save-csv");
   assert.deepEqual(page.downloads.map((file) => file.name), ["reverse-funnel-stages.csv"]);
   const lines = page.downloads[0].text.split("\r\n");
-  assert.equal(lines.length, 6);
+  assert.equal(lines.length, 19);
   assert.ok(lines[0].startsWith("\ufeffStage,Rate to next stage %,"));
   assert.ok(lines[1].startsWith('"\'=HYPERLINK(""http://bad.example"")<b>x</b>",25,5,'), lines[1].slice(0, 60));
 });
@@ -865,6 +886,207 @@ test("the funnel's bars take their widths from numbers between 1 and 100, widest
   assert.deepEqual(others.map((node) => Number(node.attributes.width)), [80.58, 12.82, 4.64, 2.33, 1]);
 });
 
+// Monthly weights and spend, on the page.
+
+test("a fresh page has three blank weight fields, no cost, and neither new block", () => {
+  const page = openPage();
+  assert.equal(page.get("weights").children.length, 3);
+  assert.deepEqual([0, 1, 2].map((index) => page.get("weight-" + index).value), ["", "", ""]);
+  assert.deepEqual([0, 1, 2].map((index) => page.text("weight-label-" + index)), ["Weight for Jan 2027", "Weight for Feb 2027", "Weight for Mar 2027"]);
+  assert.equal(page.get("weights-none").hidden, true);
+  assert.equal(page.get("cost").value, "");
+  assert.equal(page.text("cost-label"), "Cost for each Lead (optional)");
+  assert.equal(page.get("month-block").hidden, true);
+  assert.equal(page.get("spend-block").hidden, true);
+  assert.notEqual(page.get("weights-details").open, true);
+  assert.notEqual(page.get("cost-details").open, true);
+});
+
+test("the example shows the month by stage table and the spend, with the figures the math tests expect", () => {
+  const page = openPage();
+  page.click("load-example");
+  assert.equal(page.get("month-block").hidden, false);
+  assert.equal(page.text("month-note"), "The weights add up to 100. Each month's share is its weight divided by 100.");
+  assert.deepEqual(page.rows("month-head"), [["Month", "Share", "Lead", "Qualified lead", "Meeting", "Opportunity", "Closed won", "Spend"]]);
+  assert.deepEqual(page.rows("month-rows"), [
+    ["Jan 2027", "20%", "910", "144", "53", "27", "6", "47,474.75"],
+    ["Feb 2027", "30%", "1,364", "216", "79", "40", "9", "71,212.12"],
+    ["Mar 2027", "50%", "2,273", "360", "131", "66", "14", "118,686.87"],
+    ["Whole period", "100%", "4,546", "720", "261", "131", "28", "237,373.74"],
+  ]);
+  assert.deepEqual(page.get("month-rows").children.map((row) => row.className), ["", "", "", "total"]);
+  assert.equal(page.get("spend-block").hidden, false);
+  assert.equal(page.text("spend-sentence"), "At the cost you typed, the plan implies a spend of 237,373.74 for the quarter. That is 8,545.45 for each deal: 237,373.74 / 27.7778 deals.");
+  assert.equal(page.text("spend-whatif"), "In the what-if the spend is 190,946.5, which is 46,427.24 less than the base. That is 6,874.07 for each deal.");
+  assert.equal(page.get("spend-wrap").hidden, false);
+  assert.deepEqual(page.rows("spend-head"), [["Source", "Cost for each Lead", "Lead needed", "Spend"]]);
+  assert.deepEqual(page.rows("spend-rows"), [
+    ["Inbound", "40 (overall)", "1,263", "50,505.05"],
+    ["Outbound", "60", "2,778", "166,666.67"],
+    ["Partner", "40 (overall)", "506", "20,202.02"],
+    ["Total", "", "4,546", "237,373.74"],
+  ]);
+  assert.equal(page.get("weights-details").open, true);
+  assert.equal(page.get("cost-details").open, true);
+  assert.equal(page.get("source-cost-1").value, "60");
+  assert.equal(page.text("source-cost-label-1"), "Outbound: cost for each Lead (optional, blank uses the overall cost)");
+  // The weights and the cost add no warning of their own.
+  assert.equal(page.get("warnings").children.length, 3);
+});
+
+test("a link made before weights and costs existed opens as it always did, with neither new block", () => {
+  const page = openPage(OLD_EXAMPLE_LINK);
+  assert.equal(page.text("deals"), "28");
+  assert.deepEqual(page.rows("stage-rows")[0], ["Lead", "25%", "4,546", "1,515.2", "349.7", "1,136.4"]);
+  assert.deepEqual(page.rows("split-rows")[0], ["Lead", "1,263", "2,778", "506", "4,546"]);
+  assert.deepEqual(page.rows("whatif-rows")[0], ["Lead", "4,546", "3,663", "-883"]);
+  assert.equal(page.get("warnings").children.length, 3);
+  assert.equal(page.get("month-block").hidden, true);
+  assert.equal(page.get("spend-block").hidden, true);
+  assert.deepEqual([0, 1, 2].map((index) => page.get("weight-" + index).value), ["", "", ""]);
+  assert.equal(page.get("cost").value + page.get("source-cost-0").value + page.get("source-cost-1").value + page.get("source-cost-2").value, "");
+  assert.deepEqual(page.replaced, [PAGE]);
+  // Copying the link again gives the old link back, with nothing added.
+  page.click("copy-link");
+  assert.deepEqual(page.copied, [PAGE + OLD_EXAMPLE_LINK]);
+  // Its download is the stage rows alone.
+  page.click("save-csv");
+  assert.equal(page.downloads[0].text.split("\r\n").length, 6);
+});
+
+test("changing the period rebuilds the weight fields: twelve for a year, none for a month", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.type("period", "year");
+  assert.equal(page.get("weights").children.length, 12);
+  assert.deepEqual([0, 1, 2, 3, 11].map((index) => page.get("weight-" + index).value), ["20", "30", "50", "", ""]);
+  assert.equal(page.text("weight-label-11"), "Weight for Dec 2027");
+  assert.equal(page.rows("month-rows").length, 13);
+  assert.deepEqual(page.rows("month-rows")[3].slice(0, 3), ["Apr 2027", "0%", "0"]);
+  assert.match(page.get("warnings").children.slice(-1)[0].textContent, /^Apr 2027, May 2027, .* and Dec 2027 have no weight, so they count as 0/);
+  page.type("period", "month");
+  assert.equal(page.get("weights").children.length, 0);
+  assert.equal(page.get("weights-none").hidden, false);
+  assert.equal(page.get("month-block").hidden, true);
+  assert.equal(page.get("spend-block").hidden, false);
+  page.type("period", "quarter");
+  assert.equal(page.get("weights").children.length, 3);
+  assert.deepEqual([0, 1, 2].map((index) => page.get("weight-" + index).value), ["", "", ""]);
+  assert.equal(page.get("weights-none").hidden, true);
+  // With a cost and no weights the table is there, split evenly.
+  assert.equal(page.get("month-block").hidden, false);
+  assert.equal(page.text("month-note"), "No weights are set, so each of the 3 months gets an even share.");
+  assert.equal(page.rows("month-rows")[0][1], "33.33%");
+});
+
+test("typing a weight shows the by month table, and odd weights are explained", () => {
+  const page = openPage();
+  page.type("target", "100000");
+  page.type("deal", "5000");
+  ["20", "50", "25", "50"].forEach((rate, index) => page.type("stage-rate-" + index, rate));
+  assert.equal(page.get("month-block").hidden, true);
+  page.type("weight-2", "3");
+  assert.equal(page.get("month-block").hidden, false);
+  assert.deepEqual(page.rows("month-rows").map((row) => row[1]), ["0%", "0%", "100%", "100%"]);
+  assert.equal(page.get("warnings").children.slice(-1)[0].textContent, "Jan 2027 and Feb 2027 have no weight, so they count as 0 and get none of the volume. Leave every month blank for an even split.");
+  page.type("weight-0", "1");
+  page.type("weight-1", "-4");
+  assert.deepEqual(page.rows("month-rows").map((row) => row[1]), ["25%", "0%", "75%", "100%"]);
+  assert.equal(page.get("warnings").children.slice(-1)[0].textContent, "The weight for Feb 2027 is not a number of 0 or more, so it counts as 0.");
+  ["0", "0", "0"].forEach((weight, index) => page.type("weight-" + index, weight));
+  assert.deepEqual(page.rows("month-rows").map((row) => row[1]), ["33.33%", "33.33%", "33.33%", "100%"]);
+  assert.equal(page.get("warnings").children.slice(-1)[0].textContent, "Every monthly weight is 0, so there is nothing to split by and the months are split evenly.");
+  assert.equal(page.text("month-note"), "Every weight is 0, so each of the 3 months gets an even share.");
+  page.made.forEach((node) => assert.doesNotMatch(node.text, /NaN|Infinity|undefined|null/));
+  assert.deepEqual(page.replaced, []);
+});
+
+test("typing a cost shows the spend, with no source table until the target is split", () => {
+  const page = openPage();
+  page.type("target", "100000");
+  page.type("deal", "5000");
+  ["20", "50", "25", "50"].forEach((rate, index) => page.type("stage-rate-" + index, rate));
+  assert.equal(page.get("spend-block").hidden, true);
+  page.type("cost", "10");
+  assert.equal(page.get("spend-block").hidden, false);
+  assert.equal(page.text("spend-sentence"), "At the cost you typed, the plan implies a spend of 16,000 for the quarter. That is 800 for each deal: 16,000 / 20 deals.");
+  assert.equal(page.get("spend-wrap").hidden, true);
+  assert.equal(page.get("spend-whatif").hidden, true);
+  assert.equal(page.get("spend-rows").children.length, 0);
+  page.type("cost", "-10");
+  assert.equal(page.text("spend-sentence"), "The spend cannot be worked out until the cost for each Lead is a number of 0 or more.");
+  assert.equal(page.get("month-block").hidden, true);
+  page.type("cost", "");
+  assert.equal(page.get("spend-block").hidden, true);
+});
+
+test("a source with no cost and no overall cost is named, and the spend shows no figure", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.type("cost", "");
+  assert.equal(page.text("spend-sentence"), "The spend cannot be worked out: Inbound and Partner have no cost for each Lead. Enter an overall cost, or a cost for every source.");
+  assert.equal(page.get("spend-wrap").hidden, true);
+  assert.deepEqual(page.rows("month-head"), [["Month", "Share", "Lead", "Qualified lead", "Meeting", "Opportunity", "Closed won"]]);
+  page.type("source-cost-0", "0");
+  page.type("source-cost-2", "12.5");
+  assert.match(page.text("spend-sentence"), /^At the cost you typed, the plan implies a spend of 172,979\.8 for the quarter\./);
+  assert.deepEqual(page.rows("spend-rows")[0], ["Inbound", "0", "1,263", "0"]);
+});
+
+test("the cost and weight labels follow the first stage's name and the start date", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.type("stage-name-0", "Signup");
+  assert.equal(page.text("cost-label"), "Cost for each Signup (optional)");
+  assert.equal(page.text("source-cost-label-0"), "Inbound: cost for each Signup (optional, blank uses the overall cost)");
+  assert.deepEqual(page.rows("spend-head"), [["Source", "Cost for each Signup", "Signup needed", "Spend"]]);
+  page.type("start", "2027-04-15");
+  assert.equal(page.text("weight-label-1"), "Weight for Month 2, from May 15, 2027");
+  assert.equal(page.rows("month-rows")[1][0], "Month 2, from May 15, 2027");
+  page.type("start", "");
+  assert.equal(page.text("weight-label-1"), "Weight for Month 2");
+});
+
+test("weights and costs are kept when a stage or a source is added, and cleared by Clear", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.click("add-stage");
+  page.click("add-source");
+  assert.deepEqual([0, 1, 2].map((index) => page.get("weight-" + index).value), ["20", "30", "50"]);
+  assert.equal(page.get("cost").value, "40");
+  assert.deepEqual([0, 1, 2, 3].map((index) => page.get("source-cost-" + index).value), ["", "60", "", ""]);
+  page.click("clear");
+  assert.deepEqual([0, 1, 2].map((index) => page.get("weight-" + index).value), ["", "", ""]);
+  assert.equal(page.get("cost").value, "");
+  assert.equal(page.get("month-block").hidden, true);
+  assert.equal(page.get("spend-block").hidden, true);
+});
+
+test("the copied summary and the download carry the months and the spend", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.click("copy-summary");
+  assert.ok(page.copied[0].includes("### By month\n"));
+  assert.ok(page.copied[0].includes("| Mar 2027 | 50% | 2,273 | 360 | 131 | 66 | 14 | 118,686.87 |"));
+  assert.ok(page.copied[0].includes("### Spend needed\n"));
+  page.click("save-csv");
+  const lines = page.downloads[0].text.split("\r\n");
+  assert.equal(lines[8], "Jan 2027,20,910,144,53,27,6,47474.74747474748,,,,,,,,");
+  assert.equal(lines[17], "Implied cost for each deal,,,,8545.454545454544,,,,,,,,,,,");
+});
+
+test("the page says the spend is arithmetic from the cost typed in, in the same words as the summary", () => {
+  const Report = require("../report.js");
+  const flat = html.replace(/\s+/g, " ");
+  assert.ok(flat.includes(Report.SPEND_NOTE));
+  assert.ok(flat.includes(Report.MONTH_NOTE));
+  assert.match(Report.SPEND_NOTE, /It is arithmetic from your own cost\. It is not a budget, a quote or a forecast of what that volume will cost\./);
+  // The spend and month blocks are part of the results, so they print with them.
+  const results = html.slice(html.indexOf('<section id="results"'), html.indexOf('<section id="how"'));
+  assert.ok(results.includes('id="month-block"') && results.includes('id="spend-block"'));
+  assert.doesNotMatch(results.slice(results.indexOf('id="month-block"'), results.indexOf('id="sens-title"')), /no-print/);
+});
+
 // The numbers and links in the README are checked against the code, so the
 // docs cannot drift from what the page does.
 const readme = read("README.md");
@@ -880,13 +1102,48 @@ test("the README lists the other tools in the series and leaves this one out", (
   const start = readme.indexOf("## More free GTM tools");
   const table = readme.slice(start, readme.indexOf("## Contributing"));
   const rows = table.split("\n").filter((line) => /^\| \[/.test(line));
-  assert.equal(rows.length, 10);
+  assert.equal(rows.length, 12);
   rows.forEach((row) => {
     assert.match(row, /^\| \[[^\]]+\]\(https:\/\/seankhenry\.com\/tools\/[a-z-]+\) \| [^|]+ \| \[Source\]\(https:\/\/github\.com\/shenrydev\/[A-Za-z-]+\) \|$/);
   });
   assert.ok(table.includes("[GTM Systems Scorecard](https://seankhenry.com/tools/gtm-systems-scorecard)"));
   assert.ok(table.includes("[Source](https://github.com/shenrydev/GTM-Systems-Scorecard)"));
   assert.doesNotMatch(table, /reverse-funnel/i);
+  // The two tools from the same launch round.
+  assert.ok(table.includes("| [ICP Account Scorer](https://seankhenry.com/tools/icp-account-scorer) |"));
+  assert.ok(table.includes("[Source](https://github.com/shenrydev/ICP-account-scorer)"));
+  assert.ok(table.includes("| [Pipeline Coverage Calculator](https://seankhenry.com/tools/pipeline-coverage-calculator) |"));
+  assert.ok(table.includes("[Source](https://github.com/shenrydev/pipeline-coverage-calculator)"));
+  // No tool is listed twice, and the series is not given a count that goes stale.
+  const names = rows.map((row) => row.match(/^\| \[([^\]]+)\]/)[1]);
+  assert.equal(new Set(names).size, names.length);
+  assert.ok(table.includes("This is one of a series of open source tools."));
+  assert.doesNotMatch(table, /one of (two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|\d+)\b/i);
+});
+
+test("the README's month and spend figures match a real run", () => {
+  const Report = require("../report.js");
+  const result = F.compute(F.example(TODAY), TODAY);
+  const byMonth = Report.monthTable(result, F);
+  const bySource = Report.spendTable(result, F);
+  assert.ok(readme.includes("| " + byMonth.headers.join(" | ") + " |"));
+  assert.ok(readme.includes("| " + bySource.headers.join(" | ") + " |"));
+  byMonth.rows.concat(bySource.rows).forEach((cells) => assert.ok(readme.includes("| " + cells.join(" | ") + " |"), cells.join(" | ")));
+  assert.ok(readme.includes(result.monthly.note));
+  assert.ok(readme.includes(result.spend.sentence));
+  assert.ok(readme.includes(result.spend.whatIf.sentence));
+  const state = F.example(TODAY);
+  assert.ok(readme.includes(`The months are weighted ${state.weights.slice(0, 2).join(", ")} and ${state.weights[2]}.`));
+  assert.ok(readme.includes(`The example's cost is ${state.cost} for each lead, and ${state.sources[1].cost} for an outbound one.`));
+});
+
+test("the README keeps the limits of the weights and the spend honest", () => {
+  const limits = readme.slice(readme.indexOf("## Limits"), readme.indexOf("## Security"));
+  assert.ok(limits.includes("Spend is arithmetic from the cost you type. It is not a budget, a quote or a forecast of what leads will cost."));
+  assert.ok(limits.includes("Monthly weights are your own guess at the season."));
+  assert.ok(limits.includes("They do not move the create by dates"));
+  assert.ok(limits.includes("It leaves out pay, tools, and anything spent further down the funnel."));
+  assert.doesNotMatch(readme, /cost per lead (is|averages|should be) \d|typical cost|average cost per lead/i);
 });
 
 test("the README's example figures match a real run", () => {
