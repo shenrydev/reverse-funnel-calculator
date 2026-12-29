@@ -127,7 +127,7 @@ test("the example's what-if table, and the summary ends with the rounding rule",
 
 test("the example's sections come in a fixed order", () => {
   const titles = exampleText().split("\n").filter((line) => line.startsWith("### "));
-  assert.deepEqual(titles, ["### Warnings", "### Needed at each stage", "### Create by dates", "### By source", "### Sensitivity", "### What if"]);
+  assert.deepEqual(titles, ["### Warnings", "### Needed at each stage", "### Create by dates", "### By source", "### By month", "### Spend needed", "### Sensitivity", "### What if"]);
 });
 
 test("every table row in the example has the same number of cells as its header", () => {
@@ -237,4 +237,148 @@ test("the summary carries no long dash and ends with one line break", () => {
   const text = exampleText();
   assert.ok(!text.includes(String.fromCharCode(0x2014)) && !text.includes(String.fromCharCode(0x2013)));
   assert.ok(text.endsWith(".\n") && !text.endsWith("\n\n"));
+});
+
+// Monthly weights and spend.
+
+test("the example's by month table, with the weights explained under the heading", () => {
+  assert.equal(section(exampleText(), "By month"), [
+    "### By month",
+    "",
+    "The weights add up to 100. Each month's share is its weight divided by 100.",
+    "",
+    "| Month | Share | Lead | Qualified lead | Meeting | Opportunity | Closed won | Spend |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- |",
+    "| Jan 2027 | 20% | 910 | 144 | 53 | 27 | 6 | 47,474.75 |",
+    "| Feb 2027 | 30% | 1,364 | 216 | 79 | 40 | 9 | 71,212.12 |",
+    "| Mar 2027 | 50% | 2,273 | 360 | 131 | 66 | 14 | 118,686.87 |",
+    "| Whole period | 100% | 4,546 | 720 | 261 | 131 | 28 | 237,373.74 |",
+    "",
+    Report.MONTH_NOTE,
+    "",
+  ].join("\n"));
+});
+
+test("the example's spend section says it is arithmetic from the cost typed in", () => {
+  assert.equal(section(exampleText(), "Spend needed"), [
+    "### Spend needed",
+    "",
+    "At the cost you typed, the plan implies a spend of 237,373.74 for the quarter. That is 8,545.45 for each deal: 237,373.74 / 27.7778 deals.",
+    "",
+    "In the what-if the spend is 190,946.5, which is 46,427.24 less than the base. That is 6,874.07 for each deal.",
+    "",
+    "| Source | Cost for each Lead | Lead needed | Spend |",
+    "| --- | --- | --- | --- |",
+    "| Inbound | 40 (overall) | 1,263 | 50,505.05 |",
+    "| Outbound | 60 | 2,778 | 166,666.67 |",
+    "| Partner | 40 (overall) | 506 | 20,202.02 |",
+    "| Total |  | 4,546 | 237,373.74 |",
+    "",
+    Report.SPEND_NOTE,
+    "",
+  ].join("\n"));
+  assert.match(Report.SPEND_NOTE, /It is arithmetic from your own cost\. It is not a budget, a quote or a forecast/);
+});
+
+test("with no weights and no cost the summary has neither section, as before", () => {
+  const state = F.example(TODAY);
+  state.weights = [];
+  state.cost = "";
+  state.sources[1].cost = "";
+  const text = summary(state);
+  assert.doesNotMatch(text, /### By month|### Spend needed|Spend|weight/);
+  const titles = text.split("\n").filter((line) => line.startsWith("### "));
+  assert.deepEqual(titles, ["### Warnings", "### Needed at each stage", "### Create by dates", "### By source", "### Sensitivity", "### What if"]);
+});
+
+test("weights without a cost give the by month table with no spend column", () => {
+  const state = F.example(TODAY);
+  state.cost = "";
+  state.sources[1].cost = "";
+  const text = summary(state);
+  assert.ok(section(text, "By month").includes("| Month | Share | Lead | Qualified lead | Meeting | Opportunity | Closed won |\n"));
+  assert.ok(section(text, "By month").includes("| Mar 2027 | 50% | 2,273 | 360 | 131 | 66 | 14 |\n"));
+  assert.doesNotMatch(text, /### Spend needed/);
+});
+
+test("a cost without weights gives an even by month table and a spend section with no source table", () => {
+  const text = summary({
+    target: "100000", deal: "5000", period: "quarter", start: "2027-01-01", cost: "10",
+    stages: [{ name: "Lead", rate: "20" }, { name: "Meeting", rate: "50" }, { name: "Opportunity", rate: "25" }, { name: "Closed won" }],
+  });
+  const byMonth = section(text, "By month");
+  assert.ok(byMonth.includes("No weights are set, so each of the 3 months gets an even share."));
+  assert.ok(byMonth.includes("| Jan 2027 | 33.33% | 267 | 54 | 27 | 7 | 2,666.67 |"));
+  assert.ok(byMonth.includes("| Whole period | 100% | 800 | 160 | 80 | 20 | 8,000 |"));
+  const spend = section(text, "Spend needed");
+  assert.ok(spend.includes("a spend of 8,000 for the quarter. That is 400 for each deal: 8,000 / 20 deals."));
+  assert.doesNotMatch(spend, /\| Source \|/);
+});
+
+test("a one month period with a cost has a spend section and no by month table", () => {
+  const text = summary({ target: "100000", deal: "5000", period: "month", cost: "10", stages: [{ name: "Lead", rate: "20" }, { name: "Won" }] });
+  assert.doesNotMatch(text, /### By month/);
+  assert.ok(section(text, "Spend needed").includes("a spend of 1,000 for the month."));
+});
+
+test("a spend that cannot be worked out is explained, with no figure and no NaN", () => {
+  const state = F.example(TODAY);
+  state.cost = "";
+  const text = summary(state);
+  const spend = section(text, "Spend needed");
+  assert.ok(spend.includes("The spend cannot be worked out: Inbound and Partner have no cost for each Lead. Enter an overall cost, or a cost for every source."));
+  assert.doesNotMatch(spend, /\| Source \|/);
+  assert.doesNotMatch(text, /NaN|Infinity|undefined|null/);
+  // The by month table is still there for the weights, without a spend column.
+  assert.ok(section(text, "By month").includes("| Mar 2027 | 50% | 2,273 | 360 | 131 | 66 | 14 |\n"));
+});
+
+test("a missing count shows as Not available in the by month table", () => {
+  const state = F.example(TODAY);
+  state.stages[0].rate = "";
+  state.sources[1].rates[0] = "";
+  const text = summary(state);
+  assert.ok(section(text, "By month").includes("| Jan 2027 | 20% | Not available | 144 | 53 | 27 | 6 |"));
+  assert.ok(section(text, "Spend needed").includes("The spend needs a count for Lead first. See what is missing above."));
+});
+
+test("hostile stage and source names are escaped in the by month and spend tables", () => {
+  const state = F.example(TODAY);
+  state.stages[0].name = "<img src=x>|[a](b)";
+  state.stages[2].name = "*bold* `code`";
+  state.sources[0].name = "</td><script>x</script>";
+  const text = summary(state);
+  const byMonth = section(text, "By month");
+  assert.ok(byMonth.includes("| Month | Share | &lt;img src=x&gt;\\|\\[a\\](b) | Qualified lead | \\*bold\\* \\`code\\` | Opportunity | Closed won | Spend |"));
+  const spend = section(text, "Spend needed");
+  assert.ok(spend.includes("| Source | Cost for each &lt;img src=x&gt;\\|\\[a\\](b) | &lt;img src=x&gt;\\|\\[a\\](b) needed | Spend |"));
+  assert.ok(spend.includes("| &lt;/td&gt;&lt;script&gt;x&lt;/script&gt; | 40 (overall) |"));
+  assert.doesNotMatch(text, /<|>/);
+  // Every row of both tables still has as many cells as its header.
+  [byMonth, spend].forEach((part) => {
+    const rows = part.split("\n").filter((line) => line.startsWith("| "));
+    const width = rows[0].split(/(?<!\\)\|/).length;
+    rows.forEach((line) => assert.equal(line.split(/(?<!\\)\|/).length, width, line));
+  });
+});
+
+test("a hostile name in a warning about a source's cost is escaped", () => {
+  const state = F.example(TODAY);
+  state.sources[0].name = "[click](http://bad.example)";
+  state.sources[0].cost = "-1";
+  const text = summary(state);
+  assert.ok(text.includes("- \\[click\\](http\\://bad.example): the cost for each Lead is not a number of 0 or more, so the overall cost is used."));
+});
+
+test("the month and spend tables give the page and the summary the same cells", () => {
+  const result = F.compute(F.example(TODAY), TODAY);
+  const byMonth = Report.monthTable(result, F);
+  assert.deepEqual(byMonth.headers, ["Month", "Share", "Lead", "Qualified lead", "Meeting", "Opportunity", "Closed won", "Spend"]);
+  assert.equal(byMonth.rows.length, 4);
+  byMonth.rows.forEach((cells) => assert.equal(cells.length, 8));
+  const bySource = Report.spendTable(result, F);
+  assert.deepEqual(bySource.headers, ["Source", "Cost for each Lead", "Lead needed", "Spend"]);
+  assert.deepEqual(bySource.rows[3], ["Total", "", "4,546", "237,373.74"]);
+  const text = exampleText();
+  byMonth.rows.concat(bySource.rows).forEach((cells) => assert.ok(text.includes("| " + cells.join(" | ") + " |"), cells.join()));
 });

@@ -13,6 +13,11 @@
   var ROUNDING =
     "Every figure is worked out at full precision. Counts are rounded up to a whole number only when shown, and each count is rounded up on its own, so multiplying two shown counts can be off by one. Per month, per week and per rep figures are rounded up to one decimal. A change is the difference between two shown counts.";
 
+  var MONTH_NOTE =
+    "Each month gets its share of every stage's count, rounded up on its own, so a column can add up to a little more than its total. The weights do not move the create by dates, which are for the period as a whole. Read this as a split of the volume, not as a calendar of when to create it.";
+  var SPEND_NOTE =
+    "Spend is the exact count needed at the top of the funnel times the cost typed in. It is arithmetic from your own cost. It is not a budget, a quote or a forecast of what that volume will cost.";
+
   // Cuts text to a limit without splitting a character in two.
   function cut(text, limit) {
     if (text.length <= limit) return text;
@@ -59,6 +64,46 @@
     text += ". Average deal size " + (result.deal === null ? "not set" : format.formatNumber(result.deal)) + ".";
     if (result.reps !== null) text += " Reps: " + format.formatNumber(result.reps) + ".";
     return text;
+  }
+
+  function money(format, value) {
+    return value === null || value === undefined ? "Not available" : format.formatNumber(value);
+  }
+
+  // The by month table: one row for each month, one column for each stage,
+  // and the month's spend when there is one. Used by the page and the summary.
+  function monthTable(result, format) {
+    var withSpend = result.spend.total !== null;
+    var headers = ["Month", "Share"].concat(result.stages.map(function (stage) {
+      return stage.name;
+    }));
+    if (withSpend) headers.push("Spend");
+    var rows = result.monthly.months.map(function (month) {
+      var cells = [month.label, format.formatNumber(month.percent) + "%"].concat(month.counts.map(format.formatCount));
+      if (withSpend) cells.push(money(format, month.spend));
+      return cells;
+    });
+    var total = ["Whole period", "100%"].concat(result.stages.map(function (stage) {
+      return format.formatCount(stage.count);
+    }));
+    if (withSpend) total.push(money(format, result.spend.total));
+    rows.push(total);
+    return { headers: headers, rows: rows };
+  }
+
+  // The spend by source table. The first cell of each row is a source name.
+  function spendTable(result, format) {
+    var unit = result.spend.unit;
+    var rows = result.spend.sources.map(function (source) {
+      return [
+        source.name,
+        source.cost === null ? "Not set" : format.formatNumber(source.cost) + (source.own ? "" : " (overall)"),
+        format.formatCount(source.count),
+        money(format, source.spend),
+      ];
+    });
+    rows.push(["Total", "", format.formatCount(result.top.count), money(format, result.spend.total)]);
+    return { headers: ["Source", "Cost for each " + unit, unit + " needed", "Spend"], rows: rows };
   }
 
   function row(cells) {
@@ -131,6 +176,40 @@
           return format.formatCount(source.counts[index]);
         })).concat([format.formatCount(stage.count)]);
       })));
+    }
+
+    if (result.monthly.show) {
+      var byMonth = monthTable(result, format);
+      lines.push("", "### By month", "", esc(result.monthly.note), "");
+      lines = lines.concat(table(byMonth.headers.map(function (header) {
+        return esc(header);
+      }), byMonth.rows.map(function (cells) {
+        return cells.map(function (cell) {
+          return esc(cell);
+        });
+      })));
+      lines.push("", MONTH_NOTE);
+    }
+
+    if (result.spend.active) {
+      lines.push("", "### Spend needed", "");
+      if (result.spend.total === null) lines.push(esc(result.spend.note));
+      else {
+        lines.push(esc(result.spend.sentence));
+        if (result.spend.whatIf) lines.push("", esc(result.spend.whatIf.sentence));
+        if (result.split.active) {
+          var bySource = spendTable(result, format);
+          lines.push("");
+          lines = lines.concat(table(bySource.headers.map(function (header) {
+            return esc(header);
+          }), bySource.rows.map(function (cells) {
+            return cells.map(function (cell) {
+              return esc(cell);
+            });
+          })));
+        }
+      }
+      lines.push("", SPEND_NOTE);
     }
 
     var sensitivity = result.sensitivity;
@@ -213,6 +292,40 @@
       if (result.whatIf.active) cells.push(blank(result.whatIf.stages[index].count), blank(result.whatIf.stages[index].change));
       rows.push(cells);
     });
+
+    // Two more blocks follow the stage rows, each after an empty row, when
+    // there is something to put in them: the months, and the spend.
+    if (result.monthly.show) {
+      var withSpend = result.spend.total !== null;
+      var monthHeaders = ["Month", "Share %"];
+      result.stages.forEach(function (stage) {
+        monthHeaders.push(stage.name + " needed");
+      });
+      if (withSpend) monthHeaders.push("Spend");
+      rows.push([], monthHeaders);
+      result.monthly.months.forEach(function (month) {
+        var cells = [month.label, month.percent].concat(month.counts.map(blank));
+        if (withSpend) cells.push(blank(month.spend));
+        rows.push(cells);
+      });
+    }
+    if (result.spend.total !== null) {
+      var unit = result.spend.unit;
+      rows.push([], ["Spend", "Share of target %", "Cost for each " + unit, unit + " needed (exact)", "Spend"]);
+      result.spend.sources.forEach(function (source) {
+        rows.push([source.name, source.share, blank(source.cost), blank(source.exact), blank(source.spend)]);
+      });
+      if (result.spend.sources.length > 1) rows.push(["Total", "", "", blank(result.top.exact), result.spend.total]);
+      rows.push(["Implied cost for each deal", "", "", "", result.spend.perDeal]);
+      if (result.spend.whatIf) rows.push(["What if total", "", "", "", result.spend.whatIf.total]);
+    }
+    // Every row is as wide as the widest, so the file is a clean grid.
+    var width = rows.reduce(function (most, cells) {
+      return Math.max(most, cells.length);
+    }, 0);
+    rows.forEach(function (cells) {
+      while (cells.length < width) cells.push("");
+    });
     return rows;
   }
 
@@ -221,6 +334,10 @@
     DISCLAIMER: DISCLAIMER,
     ROUNDING: ROUNDING,
     CSV_HEADERS: CSV_HEADERS,
+    MONTH_NOTE: MONTH_NOTE,
+    SPEND_NOTE: SPEND_NOTE,
+    monthTable: monthTable,
+    spendTable: spendTable,
     escapeMarkdown: escapeMarkdown,
     basisLine: basisLine,
     signed: signed,

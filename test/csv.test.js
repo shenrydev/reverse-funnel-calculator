@@ -73,9 +73,10 @@ test("the download's fixed columns", () => {
   ]);
 });
 
-test("the example's download has a header row and one row for each stage", () => {
+test("the example's download opens with a header row and one row for each stage", () => {
   const rows = exampleRows();
-  assert.equal(rows.length, 6);
+  // 6 rows for the stages, 5 for the months and 8 for the spend, each block after an empty row.
+  assert.equal(rows.length, 19);
   assert.deepEqual(rows[0], Report.CSV_HEADERS.concat(["Inbound needed", "Outbound needed", "Partner needed", "What if needed", "What if change"]));
   rows.forEach((row) => assert.equal(row.length, 16));
 });
@@ -93,13 +94,13 @@ test("the example's last row is the won deals, with no rate or days to a next st
 
 test("the example's file as written", () => {
   const lines = Csv.serialize(exampleRows()).split("\r\n");
-  assert.equal(lines.length, 6);
+  assert.equal(lines.length, 19);
   assert.equal(lines[2], "Qualified lead,40,10,719.6969696969697,720,239.9,55.4,180,91,2026-12-30,Before the period starts,316,278,127,583,-137");
   assert.equal(lines[1], 'Lead,25,5,4545.454545454545,4546,1515.2,349.7,1136.4,96,2026-12-25,"Already in the past, and before the period starts",1263,2778,506,3663,-883');
 });
 
 test("numbers in the download are numbers, not text", () => {
-  exampleRows().slice(1).forEach((row) => {
+  exampleRows().slice(1, 6).forEach((row) => {
     [3, 4, 5, 6, 7, 8, 11, 12, 13, 14, 15].forEach((column) => assert.equal(typeof row[column], "number", "column " + column));
   });
 });
@@ -108,7 +109,10 @@ test("with no sources and no what-if the download has only the fixed columns", (
   const state = F.example(TODAY);
   state.sources = [];
   state.whatIf = { deal: "", rates: [] };
+  state.weights = [];
+  state.cost = "";
   const rows = rowsFor(state);
+  assert.equal(rows.length, 6);
   assert.deepEqual(rows[0], Report.CSV_HEADERS);
   rows.forEach((row) => assert.equal(row.length, 11));
 });
@@ -156,9 +160,9 @@ test("no text cell of the example file starts a formula once written", () => {
   }));
 });
 
-test("the written example file parses back to 6 lines of 16 cells", () => {
+test("the written example file parses back to 19 lines of 16 cells", () => {
   const lines = Csv.serialize(exampleRows()).split("\r\n");
-  assert.equal(lines.length, 6);
+  assert.equal(lines.length, 19);
   lines.forEach((line) => {
     // Count cells by walking the line and skipping quoted commas.
     let cells = 1;
@@ -170,3 +174,107 @@ test("the written example file parses back to 6 lines of 16 cells", () => {
     assert.equal(cells, 16);
   });
 });
+
+// The month and spend blocks that follow the stage rows.
+
+test("the example's month block: a header, then one row for each month", () => {
+  const rows = exampleRows();
+  assert.deepEqual(rows[6], new Array(16).fill(""));
+  assert.deepEqual(rows[7].slice(0, 8), ["Month", "Share %", "Lead needed", "Qualified lead needed", "Meeting needed", "Opportunity needed", "Closed won needed", "Spend"]);
+  assert.deepEqual(rows.slice(8, 11).map((row) => row.slice(0, 7)), [
+    ["Jan 2027", 20, 910, 144, 53, 27, 6],
+    ["Feb 2027", 30, 1364, 216, 79, 40, 9],
+    ["Mar 2027", 50, 2273, 360, 131, 66, 14],
+  ]);
+  rows.slice(8, 11).forEach((row) => assert.equal(typeof row[7], "number"));
+  const spend = rows.slice(8, 11).reduce((total, row) => total + row[7], 0);
+  assert.ok(Math.abs(spend - 237373.73737373736) < 1e-6);
+});
+
+test("the example's spend block: each source, the total, the cost for each deal and the what-if", () => {
+  const rows = exampleRows();
+  assert.deepEqual(rows[11], new Array(16).fill(""));
+  assert.deepEqual(rows[12].slice(0, 5), ["Spend", "Share of target %", "Cost for each Lead", "Lead needed (exact)", "Spend"]);
+  assert.deepEqual(rows.slice(13, 16).map((row) => row.slice(0, 3)), [["Inbound", 50, 40], ["Outbound", 30, 60], ["Partner", 20, 40]]);
+  assert.deepEqual(rows[16].slice(0, 4), ["Total", "", "", 4545.454545454545]);
+  assert.equal(rows[17][0], "Implied cost for each deal");
+  assert.ok(Math.abs(rows[17][4] - 8545.454545454544) < 1e-9);
+  assert.equal(rows[18][0], "What if total");
+  assert.ok(Math.abs(rows[18][4] - 190946.50205761322) < 1e-6);
+  const lines = Csv.serialize(rows).split("\r\n");
+  assert.equal(lines[9], "Feb 2027,30,1364,216,79,40,9,71212.1212121212,,,,,,,,");
+  assert.equal(lines[14], "Outbound,30,60,2777.7777777777774,166666.66666666663,,,,,,,,,,,");
+});
+
+test("every row of the download is as wide as the header, whatever blocks it has", () => {
+  const variants = [F.example(TODAY), F.emptyState(TODAY)];
+  const noSources = F.example(TODAY);
+  noSources.sources = [];
+  noSources.whatIf = { deal: "", rates: [] };
+  variants.push(noSources);
+  const year = F.normalize(Object.assign(F.example(TODAY), { period: "year" }));
+  year.stages = year.stages.slice(0, 1).concat([{ name: "Won" }]);
+  variants.push(F.normalize(year));
+  variants.forEach((state) => {
+    const rows = rowsFor(state);
+    rows.forEach((row) => assert.equal(row.length, rows[0].length));
+    assert.doesNotMatch(Csv.serialize(rows), /NaN|null|undefined|Infinity/);
+  });
+});
+
+test("weights with no cost add the month block and no spend column or spend block", () => {
+  const state = F.example(TODAY);
+  state.cost = "";
+  state.sources[1].cost = "";
+  const rows = rowsFor(state);
+  assert.equal(rows.length, 11);
+  assert.deepEqual(rows[7].slice(0, 8), ["Month", "Share %", "Lead needed", "Qualified lead needed", "Meeting needed", "Opportunity needed", "Closed won needed", ""]);
+});
+
+test("a cost with no sources adds one spend row and no total row", () => {
+  const state = F.example(TODAY);
+  state.sources = [];
+  state.weights = [];
+  state.period = "month";
+  const rows = rowsFor(state);
+  // An empty row, the header, one row for everything, the cost for each deal and the what-if.
+  assert.equal(rows.length, 6 + 5);
+  assert.equal(rows[10][0], "What if total");
+  assert.deepEqual(rows[7].slice(0, 5), ["Spend", "Share of target %", "Cost for each Lead", "Lead needed (exact)", "Spend"]);
+  assert.deepEqual(rows[8].slice(0, 3), ["All", 100, 40]);
+  assert.equal(rows[9][0], "Implied cost for each deal");
+});
+
+test("a spend that cannot be worked out adds no spend block", () => {
+  const state = F.example(TODAY);
+  state.cost = "abc";
+  state.sources[1].cost = "";
+  assert.equal(rowsFor(state).length, 11);
+  state.weights = [];
+  assert.equal(rowsFor(state).length, 6);
+});
+
+test("a twelve month year with a start in the middle of a month quotes its month names", () => {
+  const state = F.normalize(Object.assign(F.example(TODAY), { period: "year", start: "2027-01-15" }));
+  const lines = Csv.serialize(rowsFor(state)).split("\r\n");
+  assert.equal(lines.length, 6 + 14 + 8);
+  assert.ok(lines[8].startsWith('"Month 1, from Jan 15, 2027",20,'), lines[8]);
+  assert.ok(lines[19].startsWith('"Month 12, from Dec 15, 2027",0,0,0,0,0,0,0,'), lines[19]);
+});
+
+for (const name of ['=HYPERLINK("http://bad.example","x")', "+15550100", "-Lead", "@lead", "=cmd|' /C calc'!A0"]) {
+  test(`a name of ${name.slice(0, 12)} cannot start a formula in the month or spend blocks`, () => {
+    const state = F.example(TODAY);
+    state.stages[0].name = name;
+    state.sources[0].name = name;
+    const rows = rowsFor(state);
+    const lines = Csv.serialize(rows).split("\r\n");
+    // The month header's first stage column, and the spend block's source row.
+    assert.equal(rows[7][2], F.cleanName(name) + " needed");
+    assert.equal(rows[13][0], F.cleanName(name));
+    assert.ok(lines[13].startsWith("'") || lines[13].startsWith('"\''), lines[13].slice(0, 40));
+    rows.forEach((row) => row.forEach((cell) => {
+      if (typeof cell !== "number") assert.doesNotMatch(Csv.safeCell(cell), /^[=+\-@\t\r]/);
+    }));
+  });
+}
