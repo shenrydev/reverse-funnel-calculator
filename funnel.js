@@ -172,7 +172,8 @@
   }
 
   // Turns anything into a well formed set of inputs: 2 to 8 stages, at most
-  // four sources, every rate list the right length, every value short text.
+  // four sources, every rate list the right length, one weight for each month
+  // of a quarter or a year, every value short text.
   // Nothing is judged here. Blank and wrong values are reported by compute().
   function normalize(input) {
     var raw = input && typeof input === "object" ? input : {};
@@ -186,12 +187,19 @@
     });
     var sources = (Array.isArray(raw.sources) ? raw.sources.slice(0, MAX_SOURCES) : []).map(function (source) {
       var item = source && typeof source === "object" ? source : {};
-      return { name: cleanName(item.name), share: cleanField(item.share), own: item.own === true, rates: fill(item.rates, steps, cleanField) };
+      return {
+        name: cleanName(item.name),
+        share: cleanField(item.share),
+        own: item.own === true,
+        rates: fill(item.rates, steps, cleanField),
+        cost: cleanField(item.cost),
+      };
     });
     var whatIf = raw.whatIf && typeof raw.whatIf === "object" ? raw.whatIf : {};
+    var period = Object.prototype.hasOwnProperty.call(PERIODS, raw.period) ? raw.period : "quarter";
     return {
       target: cleanField(raw.target),
-      period: Object.prototype.hasOwnProperty.call(PERIODS, raw.period) ? raw.period : "quarter",
+      period: period,
       start: parseDate(raw.start) === null ? "" : raw.start.trim(),
       deal: cleanField(raw.deal),
       reps: cleanField(raw.reps),
@@ -199,6 +207,10 @@
       stages: stages,
       sources: sources,
       whatIf: { deal: cleanField(whatIf.deal), rates: fill(whatIf.rates, steps, cleanField) },
+      // One weight for each month of a quarter or a year. One month has none.
+      weights: PERIODS[period] > 1 ? fill(raw.weights, PERIODS[period], cleanField) : [],
+      // What one unit at the top of the funnel costs. Optional.
+      cost: cleanField(raw.cost),
     };
   }
 
@@ -234,10 +246,12 @@
       ],
       sources: [
         { name: "Inbound", share: "50", own: false, rates: [] },
-        { name: "Outbound", share: "30", own: true, rates: ["10", "30", "50", "20"] },
+        { name: "Outbound", share: "30", own: true, rates: ["10", "30", "50", "20"], cost: "60" },
         { name: "Partner", share: "20", own: false, rates: [] },
       ],
       whatIf: { deal: "", rates: ["", "", "", "27"] },
+      weights: ["20", "30", "50"],
+      cost: "40",
     });
   }
 
@@ -273,7 +287,7 @@
   function addSource(input) {
     var state = normalize(input);
     if (state.sources.length >= MAX_SOURCES) return state;
-    state.sources.push({ name: "Source " + (state.sources.length + 1), share: "", own: false, rates: [] });
+    state.sources.push({ name: "Source " + (state.sources.length + 1), share: "", own: false, rates: [], cost: "" });
     return normalize(state);
   }
 
@@ -303,6 +317,35 @@
     if (number < 0) return { value: null, problem: "is below 0%" };
     if (number > 100) return { value: null, problem: "is over 100%" };
     return { value: number, problem: null };
+  }
+
+  // What one unit at the top of the funnel costs. Blank is allowed and so is
+  // 0, for volume that costs nothing. Anything else must be a plain number.
+  function costOf(value) {
+    if (isBlank(value)) return { value: null, blank: true, problem: null };
+    var number = toNumber(value);
+    if (number === null || number < 0 || number > MAX_VALUE) return { value: null, blank: false, problem: "not a number of 0 or more" };
+    return { value: number, blank: false, problem: null };
+  }
+
+  // The name of each month of the period. A period that starts on the first
+  // of a month names calendar months, such as "Jan 2027". One that starts on
+  // another day says where each month starts. With no start date the months
+  // are only numbered.
+  function monthLabels(start, period) {
+    var months = Object.prototype.hasOwnProperty.call(PERIODS, period) ? PERIODS[period] : 0;
+    var startDay = parseDate(start);
+    var labels = [];
+    for (var i = 0; i < months; i++) {
+      var label = "Month " + (i + 1);
+      if (startDay !== null) {
+        var date = new Date(addMonths(startDay, i) * DAY);
+        if (new Date(startDay * DAY).getUTCDate() === 1) label = MONTHS[date.getUTCMonth()] + " " + date.getUTCFullYear();
+        else label += ", from " + MONTHS[date.getUTCMonth()] + " " + date.getUTCDate() + ", " + date.getUTCFullYear();
+      }
+      labels.push(label);
+    }
+    return labels;
   }
 
   // Works back from the deals needed. exact[last] is the deals, and each
@@ -415,6 +458,7 @@
           share: share / 100,
           own: source.own,
           rates: source.own ? source.rates.map(rateOf) : main,
+          cost: source.cost,
         });
       });
       if (shareTotal > 100 + 1e-9) {
@@ -609,6 +653,7 @@
       return !isBlank(rate);
     });
     var whatIf = { active: false, deal: null, deals: null, dealsExact: null, rates: [], stages: [], changes: "", sentence: "" };
+    var altEach = null;
     if (typedWhatIf) {
       var altDeal = deal.value;
       if (!isBlank(state.whatIf.deal)) {
@@ -636,6 +681,7 @@
       });
       var altDeals = target.value !== null && altDeal !== null ? target.value / altDeal : null;
       var alt = totals(altDeals, tracks, altLists);
+      altEach = alt.each;
       whatIf.active = true;
       whatIf.deal = altDeal;
       whatIf.dealsExact = altDeals;
@@ -666,6 +712,126 @@
       }
     }
 
+    // Monthly weights, for a quarter or a year. Each month's share is its
+    // weight divided by the sum of the weights. No weights at all is an even
+    // split. Every stage is split by the same shares, from its exact count.
+    var monthly = { available: months > 1, active: false, even: true, sum: null, note: "", months: [] };
+    if (months > 1) {
+      var labels = monthLabels(state.start, state.period);
+      var blankMonths = [];
+      var badMonths = [];
+      var weightSum = 0;
+      var typedWeights = state.weights.map(function (weight, index) {
+        if (isBlank(weight)) {
+          blankMonths.push(labels[index]);
+          return null;
+        }
+        var number = toNumber(weight);
+        if (number === null || number < 0 || number > MAX_VALUE) {
+          badMonths.push(labels[index]);
+          return null;
+        }
+        weightSum += number;
+        return number;
+      });
+      monthly.active = blankMonths.length < months;
+      var usable = monthly.active && weightSum > 0;
+      if (monthly.active) {
+        if (badMonths.length > 0) {
+          warnings.push(
+            "The weight for " + joinNames(badMonths) + " is not a number of 0 or more, so " + (badMonths.length === 1 ? "it counts" : "they count") + " as 0."
+          );
+        }
+        if (!usable) {
+          warnings.push("Every monthly weight is 0, so there is nothing to split by and the months are split evenly.");
+          monthly.note = "Every weight is 0, so each of the " + months + " months gets an even share.";
+        } else {
+          if (blankMonths.length > 0) {
+            warnings.push(
+              joinNames(blankMonths) + (blankMonths.length === 1 ? " has" : " have") + " no weight, so " + (blankMonths.length === 1 ? "it counts" : "they count") +
+                " as 0 and " + (blankMonths.length === 1 ? "gets" : "get") + " none of the volume. Leave every month blank for an even split."
+            );
+          }
+          monthly.sum = weightSum;
+          monthly.note = "The weights add up to " + formatNumber(weightSum, 6) + ". Each month's share is its weight divided by " + formatNumber(weightSum, 6) + ".";
+        }
+      } else monthly.note = "No weights are set, so each of the " + months + " months gets an even share.";
+      monthly.even = !usable;
+      monthly.months = labels.map(function (label, index) {
+        var share = usable ? (typedWeights[index] === null ? 0 : typedWeights[index] / weightSum) : 1 / months;
+        var exact = base.total.map(function (value) {
+          return value === null ? null : value * share;
+        });
+        return { label: label, weight: usable ? (typedWeights[index] === null ? 0 : typedWeights[index]) : null, share: share, percent: share * 100, exact: exact, counts: exact.map(roundUp), spend: null };
+      });
+    }
+
+    // Spend: the exact count at the top of the funnel times what one of them
+    // costs. A source uses its own cost when it has one and the overall cost
+    // when it does not. This is arithmetic from the cost typed in.
+    var overallCost = costOf(state.cost);
+    var spend = { active: false, unit: names[0], cost: overallCost.value, total: null, perDeal: null, sources: [], whatIf: null, sentence: "", note: "" };
+    spend.active = !overallCost.blank || (splitActive && state.sources.some(function (source) {
+      return !isBlank(source.cost);
+    }));
+    if (spend.active) {
+      if (overallCost.problem) warnings.push("The cost for each " + names[0] + " is " + overallCost.problem + ", so it is left out.");
+      var noCost = [];
+      var spendTotal = 0;
+      var altTotal = altEach === null ? null : 0;
+      var money = function (count, cost) {
+        if (count === null || cost === null) return null;
+        var amount = count * cost;
+        return isFinite(amount) ? amount : null;
+      };
+      spend.sources = tracks.map(function (track, index) {
+        var own = costOf(track.cost);
+        var cost = overallCost.value;
+        if (own.problem) {
+          warnings.push(
+            track.name + ": the cost for each " + names[0] + " is " + own.problem + ", so " + (cost === null ? "it is left out." : "the overall cost is used.")
+          );
+        } else if (!own.blank) cost = own.value;
+        var exact = base.each[index][0];
+        var amount = track.share > 0 ? money(exact, cost) : 0;
+        if (track.share > 0) {
+          if (cost === null) noCost.push(track.name);
+          spendTotal = spendTotal === null || amount === null ? null : spendTotal + amount;
+          if (altTotal !== null) {
+            var other = money(altEach[index][0], cost);
+            altTotal = other === null ? null : altTotal + other;
+          }
+        }
+        return { name: track.name, share: track.sharePercent, cost: cost, own: !own.blank && !own.problem, exact: exact, count: roundUp(exact), spend: amount };
+      });
+      if (noCost.length > 0) {
+        spend.note = splitActive
+          ? "The spend cannot be worked out: " + joinNames(noCost) + (noCost.length === 1 ? " has" : " have") + " no cost for each " + names[0] +
+            ". Enter an overall cost, or a cost for every source."
+          : "The spend cannot be worked out until the cost for each " + names[0] + " is a number of 0 or more.";
+      } else if (spendTotal === null) spend.note = "The spend needs a count for " + names[0] + " first. See what is missing above.";
+      else {
+        spend.total = spendTotal;
+        spend.perDeal = spendTotal / dealsExact;
+        monthly.months.forEach(function (month) {
+          month.spend = spendTotal * month.share;
+        });
+        spend.sentence =
+          "At the cost you typed, the plan implies a spend of " + formatNumber(spendTotal) + " for the " + state.period + ". That is " +
+          formatNumber(spend.perDeal) + " for each deal: " + formatNumber(spendTotal) + " / " + formatNumber(dealsExact, 4) + " deals.";
+        if (whatIf.active && altTotal !== null && whatIf.dealsExact !== null) {
+          var gap = altTotal - spendTotal;
+          spend.whatIf = { total: altTotal, change: gap, perDeal: altTotal / whatIf.dealsExact };
+          spend.whatIf.sentence =
+            "In the what-if the spend is " + formatNumber(altTotal) +
+            (Math.abs(gap) < 0.005 ? ", the same as the base." : ", which is " + formatNumber(Math.abs(gap)) + (gap < 0 ? " less" : " more") + " than the base.") +
+            " That is " + formatNumber(spend.whatIf.perDeal) + " for each deal.";
+        }
+      }
+    }
+    // The by month table is worth showing once there are weights or a spend to split.
+    monthly.show = monthly.available && (monthly.active || spend.total !== null);
+
     var deals = roundUp(dealsExact);
     var dealsNote = "";
     if (dealsExact !== null) {
@@ -694,6 +860,8 @@
       split: split,
       sensitivity: sensitivity,
       whatIf: whatIf,
+      monthly: monthly,
+      spend: spend,
     };
   }
 
@@ -731,6 +899,8 @@
     removeSource: removeSource,
     amountOf: amountOf,
     rateOf: rateOf,
+    costOf: costOf,
+    monthLabels: monthLabels,
     chain: chain,
     compute: compute,
   };

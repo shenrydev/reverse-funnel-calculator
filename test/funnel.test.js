@@ -1019,3 +1019,447 @@ test("the example stays the same set of numbers on another day, apart from its d
   assert.deepEqual(counts(result), [4546, 720, 261, 131, 28]);
   assert.equal(result.period.end, "2027-12-31");
 });
+
+// Monthly weights, for a seasonal business.
+
+const months = (result) => result.monthly.months;
+const shares = (result) => months(result).map((month) => Number(month.percent.toFixed(4)));
+// Walks a result and fails on any number that is not finite. The copy of
+// the inputs is skipped, since it holds what was typed as text.
+const allFinite = (value, where) => {
+  if (typeof value === "number") assert.ok(Number.isFinite(value), where);
+  else if (value && typeof value === "object") {
+    Object.keys(value).forEach((key) => {
+      if (where !== "result" || key !== "state") allFinite(value[key], where + "." + key);
+    });
+  }
+  else if (typeof value === "string") assert.doesNotMatch(value, /NaN|Infinity|undefined/, where);
+};
+
+test("normalize keeps one weight for each month of a quarter or a year, and none for a month", () => {
+  assert.deepEqual(F.normalize({ period: "quarter" }).weights, ["", "", ""]);
+  assert.deepEqual(F.normalize({ period: "year" }).weights, ["", "", "", "", "", "", "", "", "", "", "", ""]);
+  assert.deepEqual(F.normalize({ period: "month", weights: ["5", "6", "7"] }).weights, []);
+  assert.deepEqual(F.normalize({ period: "quarter", weights: ["1", "2", "3", "4", "5"] }).weights, ["1", "2", "3"]);
+  assert.deepEqual(F.normalize({ period: "year", weights: ["1", "2", "3"] }).weights, ["1", "2", "3", "", "", "", "", "", "", "", "", ""]);
+});
+
+test("normalize turns weights and costs that are not text into blanks, and cuts long text", () => {
+  [undefined, null, "20,30,50", 5, {}, true].forEach((weights) => assert.deepEqual(F.normalize({ weights }).weights, ["", "", ""]));
+  const state = F.normalize({ weights: [null, { a: 1 }, "9".repeat(80)], cost: ["40"], sources: [{ name: "A", cost: { x: 1 } }, { name: "B", cost: 12.5 }] });
+  assert.deepEqual(state.weights, ["", "", "9".repeat(24)]);
+  assert.equal(state.cost, "");
+  assert.deepEqual(state.sources.map((source) => source.cost), ["", "12.5"]);
+  assert.equal(F.normalize({}).cost, "");
+});
+
+test("the opening page has no weights and no cost", () => {
+  const state = F.emptyState(TODAY);
+  assert.deepEqual(state.weights, ["", "", ""]);
+  assert.equal(state.cost, "");
+  const result = run(state);
+  assert.equal(result.monthly.active, false);
+  assert.equal(result.monthly.show, false);
+  assert.equal(result.spend.active, false);
+});
+
+test("the example weights the quarter 20, 30 and 50", () => {
+  const result = run(example());
+  assert.equal(result.monthly.active, true);
+  assert.equal(result.monthly.even, false);
+  assert.equal(result.monthly.show, true);
+  assert.equal(result.monthly.note, "The weights add up to 100. Each month's share is its weight divided by 100.");
+  assert.deepEqual(months(result).map((month) => month.label), ["Jan 2027", "Feb 2027", "Mar 2027"]);
+  assert.deepEqual(shares(result), [20, 30, 50]);
+  assert.deepEqual(months(result).map((month) => month.counts), [
+    [910, 144, 53, 27, 6],
+    [1364, 216, 79, 40, 9],
+    [2273, 360, 131, 66, 14],
+  ]);
+  // The weights change nothing else.
+  assert.deepEqual(counts(result), [4546, 720, 261, 131, 28]);
+  assert.equal(result.warnings.length, 3);
+});
+
+test("a month's count is the stage's exact count times the month's share, rounded up on its own", () => {
+  const result = run(simple({ weights: ["1", "1", "2"] }));
+  assert.deepEqual(result.stages.map((stage) => stage.exact), [800, 160, 80, 20]);
+  assert.deepEqual(shares(result), [25, 25, 50]);
+  assert.deepEqual(months(result).map((month) => month.exact), [[200, 40, 20, 5], [200, 40, 20, 5], [400, 80, 40, 10]]);
+  const thirds = run(simple({ weights: ["1", "1", "1"] }));
+  // 800 / 3 = 266.67, which is shown as 267 in each month, so the column adds up to 801.
+  assert.deepEqual(months(thirds).map((month) => month.counts[0]), [267, 267, 267]);
+});
+
+test("the months always add up to the whole, at full precision", () => {
+  [["20", "30", "50"], ["1", "1", "1"], ["0.1", "0.2", "0.7"], ["7", "0", "13"], ["3", "", ""]].forEach((weights) => {
+    const result = run(Object.assign(example(), { weights }));
+    result.stages.forEach((stage, index) => {
+      const sum = months(result).reduce((total, month) => total + month.exact[index], 0);
+      assert.ok(Math.abs(sum - stage.exact) < 1e-6, weights.join("/") + " at " + stage.name);
+    });
+    assert.ok(Math.abs(months(result).reduce((total, month) => total + month.share, 0) - 1) < 1e-12);
+  });
+});
+
+test("weights are normalised: only their proportions matter", () => {
+  const a = run(simple({ weights: ["20", "30", "50"] }));
+  const b = run(simple({ weights: ["2", "3", "5"] }));
+  const c = run(simple({ weights: ["0.4", "0.6", "1"] }));
+  assert.deepEqual(shares(b), shares(a));
+  assert.deepEqual(shares(c), shares(a));
+  assert.deepEqual(months(b).map((month) => month.counts), months(a).map((month) => month.counts));
+  assert.equal(b.monthly.note, "The weights add up to 10. Each month's share is its weight divided by 10.");
+  assert.equal(c.monthly.note, "The weights add up to 2. Each month's share is its weight divided by 2.");
+});
+
+test("with no weights the months are split evenly and the table stays out of the way", () => {
+  const result = run(simple());
+  assert.equal(result.monthly.available, true);
+  assert.equal(result.monthly.active, false);
+  assert.equal(result.monthly.even, true);
+  assert.equal(result.monthly.show, false);
+  assert.equal(result.monthly.note, "No weights are set, so each of the 3 months gets an even share.");
+  assert.deepEqual(shares(result), [33.3333, 33.3333, 33.3333]);
+  assert.deepEqual(result.warnings, []);
+  // Weights of only spaces are blanks too.
+  assert.equal(run(simple({ weights: [" ", "", "  "] })).monthly.active, false);
+});
+
+test("weights that are all 0 cannot be split by, so the months are even and the page says so", () => {
+  const result = run(simple({ weights: ["0", "0", "0"] }));
+  assert.equal(result.monthly.active, true);
+  assert.equal(result.monthly.even, true);
+  assert.equal(result.monthly.show, true);
+  assert.deepEqual(shares(result), [33.3333, 33.3333, 33.3333]);
+  assert.deepEqual(result.warnings, ["Every monthly weight is 0, so there is nothing to split by and the months are split evenly."]);
+  assert.equal(result.monthly.note, "Every weight is 0, so each of the 3 months gets an even share.");
+  allFinite(result, "result");
+  // A lone 0 next to blanks is the same case, and it is not reported twice.
+  assert.deepEqual(run(simple({ weights: ["", "0", ""] })).warnings, result.warnings);
+});
+
+test("a blank month next to a weighted one counts as 0, and the page names it", () => {
+  const result = run(simple({ weights: ["", "30", "70"] }));
+  assert.deepEqual(shares(result), [0, 30, 70]);
+  assert.deepEqual(months(result)[0].counts, [0, 0, 0, 0]);
+  assert.deepEqual(result.warnings, ["Jan 2027 has no weight, so it counts as 0 and gets none of the volume. Leave every month blank for an even split."]);
+  const two = run(simple({ weights: ["", "", "4"] }));
+  assert.deepEqual(shares(two), [0, 0, 100]);
+  assert.deepEqual(two.warnings, ["Jan 2027 and Feb 2027 have no weight, so they count as 0 and get none of the volume. Leave every month blank for an even split."]);
+  assert.deepEqual(months(two)[2].counts, [800, 160, 80, 20]);
+});
+
+for (const bad of ["-5", "abc", "1e5", "0x10", "=1+1", "<b>", "5%", "1,000", "9".repeat(17), "Infinity", "NaN"]) {
+  test(`a weight of ${JSON.stringify(bad.slice(0, 10))} counts as 0 and is reported, never used`, () => {
+    const result = run(simple({ weights: ["10", bad, "30"] }));
+    assert.deepEqual(shares(result), [25, 0, 75]);
+    assert.deepEqual(result.warnings, ["The weight for Feb 2027 is not a number of 0 or more, so it counts as 0."]);
+    assert.deepEqual(counts(result), [800, 160, 80, 20]);
+    allFinite(result, "result");
+    // Nothing of what was typed is repeated back.
+    if (!/^\d+$/.test(bad)) assert.ok(!JSON.stringify(result.warnings).includes(bad));
+  });
+}
+
+test("weights that are all wrong fall back to an even split, with both reasons given", () => {
+  const result = run(simple({ weights: ["-1", "-2", "x"] }));
+  assert.deepEqual(shares(result), [33.3333, 33.3333, 33.3333]);
+  assert.deepEqual(result.warnings, [
+    "The weight for Jan 2027, Feb 2027 and Mar 2027 is not a number of 0 or more, so they count as 0.",
+    "Every monthly weight is 0, so there is nothing to split by and the months are split evenly.",
+  ]);
+});
+
+test("a year has twelve months to weight, named from the start date", () => {
+  const weights = ["1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "4", "6"];
+  const result = run(simple({ period: "year", start: "2027-03-01", weights }));
+  assert.deepEqual(months(result).map((month) => month.label), [
+    "Mar 2027", "Apr 2027", "May 2027", "Jun 2027", "Jul 2027", "Aug 2027", "Sep 2027", "Oct 2027", "Nov 2027", "Dec 2027", "Jan 2028", "Feb 2028",
+  ]);
+  assert.deepEqual(shares(result), [5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 20, 30]);
+  assert.deepEqual(months(result)[11].counts, [240, 48, 24, 6]);
+  assert.equal(result.monthly.note, "The weights add up to 20. Each month's share is its weight divided by 20.");
+});
+
+test("months are numbered when there is no start date, and say where they start when it is not the 1st", () => {
+  assert.deepEqual(F.monthLabels("", "quarter"), ["Month 1", "Month 2", "Month 3"]);
+  assert.deepEqual(F.monthLabels("2027-01-15", "quarter"), ["Month 1, from Jan 15, 2027", "Month 2, from Feb 15, 2027", "Month 3, from Mar 15, 2027"]);
+  // A day that a later month does not have becomes that month's last day.
+  assert.deepEqual(F.monthLabels("2027-01-31", "quarter"), ["Month 1, from Jan 31, 2027", "Month 2, from Feb 28, 2027", "Month 3, from Mar 31, 2027"]);
+  assert.deepEqual(F.monthLabels("2027-11-01", "quarter"), ["Nov 2027", "Dec 2027", "Jan 2028"]);
+  assert.equal(F.monthLabels("2027-01-01", "year").length, 12);
+  assert.deepEqual(F.monthLabels("2027-01-01", "month"), ["Jan 2027"]);
+  ["decade", "__proto__", "constructor", undefined, null, 3].forEach((period) => assert.deepEqual(F.monthLabels("2027-01-01", period), []));
+  ["tomorrow", null, undefined, 5, "2027-02-31"].forEach((start) => assert.deepEqual(F.monthLabels(start, "quarter"), ["Month 1", "Month 2", "Month 3"]));
+  const result = run(simple({ start: "", weights: ["", "1", "1"] }));
+  assert.ok(result.warnings.includes("Month 1 has no weight, so it counts as 0 and gets none of the volume. Leave every month blank for an even split."));
+});
+
+test("a period of one month has nothing to weight, and weights left over are ignored", () => {
+  const result = run(simple({ period: "month", weights: ["1", "-2", "x"] }));
+  assert.equal(result.monthly.available, false);
+  assert.equal(result.monthly.active, false);
+  assert.equal(result.monthly.show, false);
+  assert.deepEqual(result.monthly.months, []);
+  assert.equal(result.warnings.filter((warning) => /weight/.test(warning)).length, 0);
+  assert.deepEqual(result.warnings, run(simple({ period: "month" })).warnings);
+});
+
+test("a missing rate leaves a month's count empty for the stages it reaches, never a wrong number", () => {
+  const state = simple({ weights: ["1", "1", "2"] });
+  state.stages[1].rate = "0";
+  const result = run(state);
+  assert.deepEqual(months(result).map((month) => month.counts), [[null, null, 20, 5], [null, null, 20, 5], [null, null, 40, 10]]);
+  allFinite(result, "result");
+});
+
+test("the weights follow the inputs when a stage is added or removed and when the period changes", () => {
+  assert.deepEqual(F.addStage(example()).weights, ["20", "30", "50"]);
+  assert.deepEqual(F.removeStage(example(), 1).weights, ["20", "30", "50"]);
+  assert.deepEqual(F.addSource(example()).weights, ["20", "30", "50"]);
+  assert.equal(F.normalize(Object.assign(example(), { period: "year" })).weights.length, 12);
+  assert.deepEqual(F.normalize(Object.assign(example(), { period: "month" })).weights, []);
+});
+
+// Spend needed, from a cost typed for the top of the funnel.
+
+test("a cost is blank, 0 or more, or refused", () => {
+  assert.deepEqual(F.costOf(""), { value: null, blank: true, problem: null });
+  assert.deepEqual(F.costOf("  "), { value: null, blank: true, problem: null });
+  assert.deepEqual(F.costOf(undefined), { value: null, blank: true, problem: null });
+  assert.deepEqual(F.costOf("40"), { value: 40, blank: false, problem: null });
+  assert.deepEqual(F.costOf("0"), { value: 0, blank: false, problem: null });
+  assert.deepEqual(F.costOf("12.75"), { value: 12.75, blank: false, problem: null });
+  ["-1", "abc", "1e3", "=1+1", "40 each", "9".repeat(17), {}, [], true].forEach((value) => {
+    assert.deepEqual(F.costOf(value), { value: null, blank: false, problem: "not a number of 0 or more" });
+  });
+});
+
+test("spend is the exact count at the top times the cost, and the cost for each deal is spend over deals", () => {
+  const result = run(simple({ cost: "10" }));
+  assert.equal(result.spend.active, true);
+  assert.equal(result.spend.unit, "Lead");
+  assert.equal(result.spend.total, 8000);
+  assert.equal(result.spend.perDeal, 400);
+  assert.equal(result.spend.sentence, "At the cost you typed, the plan implies a spend of 8,000 for the quarter. That is 400 for each deal: 8,000 / 20 deals.");
+  assert.deepEqual(result.spend.sources, [{ name: "All", share: 100, cost: 10, own: false, exact: 800, count: 800, spend: 8000 }]);
+  assert.equal(result.spend.whatIf, null);
+  assert.deepEqual(result.warnings, []);
+  assert.deepEqual(result.problems, []);
+});
+
+test("spend uses the exact count, not the rounded up one", () => {
+  // 100,000 / 7,000 = 14.2857 deals, and 14.2857 / 0.3 = 47.619 leads, shown as 48.
+  const result = run({ target: "100000", deal: "7000", period: "month", stages: [{ name: "Lead", rate: "30" }, { name: "Won" }], cost: "100" });
+  assert.equal(result.top.count, 48);
+  assert.ok(Math.abs(result.spend.total - 4761.904761904762) < 1e-9);
+  assert.notEqual(result.spend.total, 4800);
+  assert.ok(Math.abs(result.spend.perDeal - 100 / 0.3) < 1e-9);
+});
+
+test("with no weights the spend is split evenly by month, and the by month table appears", () => {
+  const result = run(simple({ cost: "10" }));
+  assert.equal(result.monthly.active, false);
+  assert.equal(result.monthly.show, true);
+  months(result).forEach((month) => assert.ok(Math.abs(month.spend - 8000 / 3) < 1e-9));
+});
+
+test("a month's spend follows its weight, and the months add up to the total", () => {
+  const result = run(simple({ cost: "10", weights: ["1", "1", "2"] }));
+  assert.deepEqual(months(result).map((month) => month.spend), [2000, 2000, 4000]);
+  const year = run(simple({ period: "year", cost: "3.5", weights: ["3", "1", "4", "1", "5", "9", "2", "6", "5", "3", "5", "8"] }));
+  assert.ok(Math.abs(months(year).reduce((total, month) => total + month.spend, 0) - year.spend.total) < 1e-6);
+});
+
+test("the example's spend: 40 for each lead, 60 for an outbound one", () => {
+  const result = run(example());
+  assert.equal(F.formatNumber(result.spend.total), "237,373.74");
+  assert.equal(F.formatNumber(result.spend.perDeal), "8,545.45");
+  assert.equal(result.spend.sentence, "At the cost you typed, the plan implies a spend of 237,373.74 for the quarter. That is 8,545.45 for each deal: 237,373.74 / 27.7778 deals.");
+  assert.deepEqual(result.spend.sources.map((source) => [source.name, source.cost, source.own, source.count, F.formatNumber(source.spend)]), [
+    ["Inbound", 40, false, 1263, "50,505.05"],
+    ["Outbound", 60, true, 2778, "166,666.67"],
+    ["Partner", 40, false, 506, "20,202.02"],
+  ]);
+  assert.deepEqual(months(result).map((month) => F.formatNumber(month.spend)), ["47,474.75", "71,212.12", "118,686.87"]);
+  const bySource = result.spend.sources.reduce((total, source) => total + source.spend, 0);
+  assert.ok(Math.abs(bySource - result.spend.total) < 1e-6);
+  assert.equal(result.spend.whatIf.sentence, "In the what-if the spend is 190,946.5, which is 46,427.24 less than the base. That is 6,874.07 for each deal.");
+});
+
+test("a cost of 0 is a real answer: a spend of 0", () => {
+  const result = run(simple({ cost: "0" }));
+  assert.equal(result.spend.active, true);
+  assert.equal(result.spend.total, 0);
+  assert.equal(result.spend.perDeal, 0);
+  assert.deepEqual(result.warnings, []);
+});
+
+for (const bad of ["-40", "forty", "1e3", "=40", "<script>", "40 each", "9".repeat(17)]) {
+  test(`a cost of ${JSON.stringify(bad.slice(0, 10))} gives no spend, and the page says why`, () => {
+    const result = run(simple({ cost: bad }));
+    assert.equal(result.spend.active, true);
+    assert.equal(result.spend.total, null);
+    assert.equal(result.spend.perDeal, null);
+    assert.deepEqual(result.warnings, ["The cost for each Lead is not a number of 0 or more, so it is left out."]);
+    assert.equal(result.spend.note, "The spend cannot be worked out until the cost for each Lead is a number of 0 or more.");
+    months(result).forEach((month) => assert.equal(month.spend, null));
+    assert.deepEqual(counts(result), [800, 160, 80, 20]);
+    allFinite(result, "result");
+  });
+}
+
+const withSources = (sources, changes) => simple(Object.assign({ sources }, changes || {}));
+
+test("each source uses its own cost when it has one and the overall cost when it does not", () => {
+  const result = run(withSources([{ name: "Inbound", share: "50" }, { name: "Outbound", share: "50", cost: "30" }], { cost: "10" }));
+  assert.deepEqual(result.spend.sources.map((source) => [source.name, source.cost, source.own, source.exact, source.spend]), [
+    ["Inbound", 10, false, 400, 4000],
+    ["Outbound", 30, true, 400, 12000],
+  ]);
+  assert.equal(result.spend.total, 16000);
+  assert.equal(result.spend.perDeal, 800);
+});
+
+test("costs on every source are enough: no overall cost is needed", () => {
+  const result = run(withSources([{ name: "Inbound", share: "25", cost: "0" }, { name: "Outbound", share: "75", cost: "20" }]));
+  assert.equal(result.spend.active, true);
+  assert.equal(result.spend.cost, null);
+  assert.equal(result.spend.total, 12000);
+  assert.deepEqual(result.warnings, []);
+});
+
+test("a source with no cost and no overall cost stops the total, and is named", () => {
+  const result = run(withSources([{ name: "Inbound", share: "40" }, { name: "Outbound", share: "30", cost: "20" }, { name: "Partner", share: "30" }]));
+  assert.equal(result.spend.total, null);
+  assert.equal(result.spend.note, "The spend cannot be worked out: Inbound and Partner have no cost for each Lead. Enter an overall cost, or a cost for every source.");
+  assert.deepEqual(result.spend.sources.map((source) => source.spend), [null, 4800, null]);
+  const one = run(withSources([{ name: "Inbound", share: "40", cost: "5" }, { name: "Outbound", share: "60" }]));
+  assert.equal(one.spend.note, "The spend cannot be worked out: Outbound has no cost for each Lead. Enter an overall cost, or a cost for every source.");
+});
+
+test("a source's cost that is not a number falls back to the overall cost, or is left out, and is reported", () => {
+  const sources = [{ name: "Inbound", share: "50", cost: "-9" }, { name: "Outbound", share: "50", cost: "30" }];
+  const withOverall = run(withSources(sources, { cost: "10" }));
+  assert.deepEqual(withOverall.warnings, ["Inbound: the cost for each Lead is not a number of 0 or more, so the overall cost is used."]);
+  assert.equal(withOverall.spend.total, 16000);
+  assert.equal(withOverall.spend.sources[0].own, false);
+  const without = run(withSources(sources));
+  assert.deepEqual(without.warnings, ["Inbound: the cost for each Lead is not a number of 0 or more, so it is left out."]);
+  assert.equal(without.spend.total, null);
+  assert.match(without.spend.note, /^The spend cannot be worked out: Inbound has no cost for each Lead\./);
+});
+
+test("the part of the target no source covers is costed at the overall cost", () => {
+  const result = run(withSources([{ name: "Inbound", share: "60", cost: "5" }], { cost: "10" }));
+  assert.deepEqual(result.spend.sources.map((source) => [source.name, source.cost, source.spend]), [["Inbound", 5, 2400], ["Unassigned", 10, 3200]]);
+  assert.equal(result.spend.total, 5600);
+  const none = run(withSources([{ name: "Inbound", share: "60", cost: "5" }]));
+  assert.equal(none.spend.note, "The spend cannot be worked out: Unassigned has no cost for each Lead. Enter an overall cost, or a cost for every source.");
+});
+
+test("a source with a share of 0 adds no spend and cannot hold the total back", () => {
+  const result = run(withSources([{ name: "Inbound", share: "100", cost: "10" }, { name: "Later", share: "0" }]));
+  assert.equal(result.spend.total, 8000);
+  assert.equal(result.spend.sources[1].spend, 0);
+  assert.equal(result.spend.note, "");
+});
+
+test("when the shares are over 100% the split is left out and so are the source costs", () => {
+  const sources = [{ name: "A", share: "80", cost: "99" }, { name: "B", share: "80", cost: "99" }];
+  const withOverall = run(withSources(sources, { cost: "10" }));
+  assert.equal(withOverall.split.active, false);
+  assert.equal(withOverall.spend.total, 8000);
+  assert.deepEqual(withOverall.spend.sources.map((source) => source.name), ["All"]);
+  assert.equal(run(withSources(sources)).spend.active, false);
+});
+
+test("with a rate missing there is no spend, and the page says a count is needed first", () => {
+  const state = simple({ cost: "10" });
+  state.stages[0].rate = "";
+  const result = run(state);
+  assert.equal(result.spend.total, null);
+  assert.equal(result.spend.note, "The spend needs a count for Lead first. See what is missing above.");
+  allFinite(result, "result");
+  const blank = run(Object.assign(F.emptyState(TODAY), { cost: "10" }));
+  assert.equal(blank.spend.total, null);
+  allFinite(blank, "result");
+});
+
+test("the what-if has its own spend, from its own count at the top", () => {
+  // A close rate of 50% instead of 25% halves the leads: 400 instead of 800.
+  const better = run(simple({ cost: "10", whatIf: { rates: ["", "", "50"] } }));
+  assert.equal(better.spend.whatIf.total, 4000);
+  assert.equal(better.spend.whatIf.change, -4000);
+  assert.equal(better.spend.whatIf.perDeal, 200);
+  assert.equal(better.spend.whatIf.sentence, "In the what-if the spend is 4,000, which is 4,000 less than the base. That is 200 for each deal.");
+  // A smaller deal needs more deals and more leads: 100,000 / 2,500 = 40 deals, 1,600 leads.
+  const smaller = run(simple({ cost: "10", whatIf: { deal: "2500" } }));
+  assert.equal(smaller.spend.whatIf.sentence, "In the what-if the spend is 16,000, which is 8,000 more than the base. That is 400 for each deal.");
+  // A what-if that changes nothing costs the same.
+  const same = run(simple({ cost: "10", whatIf: { rates: ["20", "", ""] } }));
+  assert.equal(same.spend.whatIf.sentence, "In the what-if the spend is 8,000, the same as the base. That is 400 for each deal.");
+  // A what-if that cannot be worked out has no spend.
+  assert.equal(run(simple({ cost: "10", whatIf: { rates: ["", "", "0"] } })).spend.whatIf, null);
+});
+
+test("a one month period has a spend and no by month table", () => {
+  const result = run(simple({ period: "month", cost: "10" }));
+  assert.equal(result.spend.total, 8000);
+  assert.match(result.spend.sentence, /for the month\./);
+  assert.equal(result.monthly.show, false);
+});
+
+test("the cost is named after the first stage, whatever it is called", () => {
+  const state = simple({ cost: "x" });
+  state.stages[0].name = "Signup";
+  const result = run(state);
+  assert.equal(result.spend.unit, "Signup");
+  assert.deepEqual(result.warnings, ["The cost for each Signup is not a number of 0 or more, so it is left out."]);
+});
+
+test("costs follow the inputs when a stage or a source is added or removed", () => {
+  assert.equal(F.addStage(example()).cost, "40");
+  assert.deepEqual(F.removeStage(example(), 2).sources.map((source) => source.cost), ["", "60", ""]);
+  assert.deepEqual(F.addSource(example()).sources.map((source) => source.cost), ["", "60", "", ""]);
+  assert.deepEqual(F.removeSource(example(), 0).sources.map((source) => source.cost), ["60", ""]);
+});
+
+test("inputs made before weights and costs existed give the same figures as they always did", () => {
+  const old = example();
+  delete old.weights;
+  delete old.cost;
+  old.sources.forEach((source) => delete source.cost);
+  const before = run(old);
+  const now = run(example());
+  ["deals", "dealsExact", "stages", "split", "sensitivity", "whatIf", "problems", "warnings", "cycleDays"].forEach((key) => {
+    assert.deepEqual(before[key], now[key], key);
+  });
+  assert.equal(before.monthly.active, false);
+  assert.equal(before.spend.active, false);
+});
+
+test("junk in every weight and cost never produces a number that is not finite", () => {
+  const junk = ["", " ", "0", "-0", "-1", "1e308", "9".repeat(15), "0.0000001", "abc", "NaN", "Infinity", "<img>", "=1", null, undefined, {}, [], 7, -7, NaN, Infinity];
+  junk.forEach((a, i) => {
+    const b = junk[(i * 7 + 3) % junk.length];
+    const c = junk[(i * 11 + 5) % junk.length];
+    ["month", "quarter", "year"].forEach((period) => {
+      const state = Object.assign(example(), { period, weights: [a, b, c, a, b, c, a, b, c, a, b, c], cost: b });
+      state.sources[0].cost = a;
+      state.sources[2].cost = c;
+      const result = run(state);
+      allFinite(result, "result");
+      result.monthly.months.forEach((month) => assert.ok(month.share >= 0 && month.share <= 1));
+      assert.ok(result.spend.total === null || result.spend.total >= 0);
+    });
+  });
+});
+
+test("a very large cost on a very large funnel is refused or shown as too large, never as a wrong figure", () => {
+  const state = { target: "1000000000000000", deal: "0.000001", period: "quarter", stages: [{ name: "A", rate: "0.0001" }, { name: "B", rate: "0.0001" }, { name: "C" }], cost: "1000000000000000" };
+  const result = run(state);
+  allFinite(result, "result");
+  assert.equal(F.formatNumber(result.spend.total), "Too large to show");
+});
