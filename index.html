@@ -126,6 +126,30 @@
             </div>
             <div id="whatif-rates" class="pair"></div>
           </details>
+          <details id="weights-details">
+            <summary>Weight the months, for a seasonal business</summary>
+            <p class="help" id="weights-help">
+              For a quarter or a year, give each month a weight, such as 20, 30 and 50. A month's
+              share is its weight divided by the sum of the weights, so they do not have to add up
+              to 100. Leave every month blank for an even split. Once any month has a weight, a
+              blank month counts as 0.
+            </p>
+            <p class="help" id="weights-none" hidden>A period of one month has no months to weight.</p>
+            <div id="weights" class="pair"></div>
+          </details>
+          <details id="cost-details">
+            <summary>Spend needed: what the top of the funnel costs</summary>
+            <p class="help">
+              Optional. Type what one unit at the top of the funnel costs you, in the same currency
+              as the target. The page multiplies it by the count needed. When the target is split
+              across sources, each source has its own cost field, and a source with no cost of its
+              own uses this one.
+            </p>
+            <div class="field">
+              <label for="cost" id="cost-label">Cost for each one at the top of the funnel</label>
+              <input id="cost" type="number" inputmode="decimal" min="0" step="any" autocomplete="off" />
+            </div>
+          </details>
           <div class="field field-points">
             <label for="points">Sensitivity: move each rate up and down by this many points</label>
             <input id="points" type="number" inputmode="decimal" min="0" max="99" step="any" autocomplete="off" aria-describedby="points-help" />
@@ -220,6 +244,40 @@
           </p>
         </div>
 
+        <div id="month-block" hidden>
+          <h3 id="month-title">By month</h3>
+          <p class="body" id="month-note"></p>
+          <div class="table-wrap" tabindex="0" role="region" aria-labelledby="month-title">
+            <table id="month-table">
+              <thead id="month-head"></thead>
+              <tbody id="month-rows"></tbody>
+            </table>
+          </div>
+          <p class="help" id="month-help">
+            Each month gets its share of every stage's count, rounded up on its own, so a column
+            can add up to a little more than its total. The weights do not move the create by
+            dates, which are for the period as a whole. Read this as a split of the volume, not as
+            a calendar of when to create it.
+          </p>
+        </div>
+
+        <div id="spend-block" hidden>
+          <h3 id="spend-title">Spend needed</h3>
+          <p class="body" id="spend-sentence"></p>
+          <p class="body" id="spend-whatif"></p>
+          <div id="spend-wrap" class="table-wrap" tabindex="0" role="region" aria-labelledby="spend-title">
+            <table id="spend-table">
+              <thead id="spend-head"></thead>
+              <tbody id="spend-rows"></tbody>
+            </table>
+          </div>
+          <p class="help" id="spend-help">
+            Spend is the exact count needed at the top of the funnel times the cost typed in. It is
+            arithmetic from your own cost. It is not a budget, a quote or a forecast of what that
+            volume will cost.
+          </p>
+        </div>
+
         <h3 id="sens-title">Sensitivity</h3>
         <p class="body" id="sens-sentence"></p>
         <div id="sens-wrap" class="table-wrap" tabindex="0" role="region" aria-labelledby="sens-title">
@@ -289,6 +347,17 @@
             <strong>What if</strong>: the same math with the rates and deal size you changed. A
             source with its own rates moves by the same number of points as the main rate did.
           </li>
+          <li>
+            <strong>By month</strong>: for a quarter or a year, a month's share is its weight
+            divided by the sum of the weights, and every stage's exact count is split by those
+            shares. With no weights each month gets an even share.
+          </li>
+          <li>
+            <strong>Spend</strong> = the exact count at the top of the funnel x the cost you typed
+            for one of them, source by source when the target is split. A month's spend is the
+            total x that month's share. <strong>Cost for each deal</strong> = spend / the exact
+            deals figure. Spend is not rounded up.
+          </li>
           <li><strong>Change</strong> = one shown count minus the other shown count.</li>
         </ul>
       </section>
@@ -302,6 +371,8 @@
           <li>Rates are treated as fixed. In practice a rate often drops when volume is pushed up.</li>
           <li>The revenue target is all new deals. It does not know about pipeline you already have, renewals or expansion.</li>
           <li>Create by dates count calendar days, not working days, and take no account of holidays.</li>
+          <li>Monthly weights split the volume. They do not move the create by dates, and they are your own guess at the season, not a pattern the page found.</li>
+          <li>Spend covers only the cost you type for the top of the funnel, taken as the same for every unit. It leaves out pay, tools and every other cost, and it is not a budget.</li>
           <li>Nothing is saved. Close or reload the page and the numbers are gone, unless you copied a link or downloaded a file.</li>
         </ul>
       </section>

@@ -15,6 +15,8 @@
   // How many stage and source rows the page holds right now.
   var stageCount = 0;
   var sourceCount = 0;
+  // How many monthly weight fields the page holds: 0, 3 or 12.
+  var weightCount = 0;
   var lastResult = null;
 
   function byId(id) {
@@ -126,6 +128,7 @@
       pair.appendChild(field("Source " + (index + 1) + " name", textInput("source-name-" + index, source.name)));
       pair.appendChild(field("Share of the revenue target (%)", numberInput("source-share-" + index, source.share, "100")));
       row.appendChild(pair);
+      row.appendChild(field("", numberInput("source-cost-" + index, source.cost), "source-cost-label-" + index));
 
       var tick = make("label", "check");
       tick.setAttribute("for", "source-own-" + index);
@@ -164,11 +167,29 @@
     }
   }
 
-  // The labels that carry a stage or source name follow what is typed.
+  // One weight field for each month of a quarter or a year.
+  function buildWeights(state) {
+    var box = byId("weights");
+    empty(box);
+    weightCount = state.weights.length;
+    for (var month = 0; month < weightCount; month++) {
+      box.appendChild(field("", numberInput("weight-" + month, state.weights[month]), "weight-label-" + month));
+    }
+    byId("weights-none").hidden = weightCount > 0;
+  }
+
+  // The labels that carry a stage or source name, or a month, follow what is typed.
   function refreshLabels(state) {
     var names = state.stages.map(function (stage, index) {
       return stage.name || "Stage " + (index + 1);
     });
+    var months = Calc.monthLabels(state.start, state.period);
+    for (var month = 0; month < weightCount; month++) byId("weight-label-" + month).textContent = "Weight for " + months[month];
+    byId("cost-label").textContent = "Cost for each " + names[0] + " (optional)";
+    for (var each = 0; each < sourceCount; each++) {
+      byId("source-cost-label-" + each).textContent =
+        (state.sources[each].name || "Source " + (each + 1)) + ": cost for each " + names[0] + " (optional, blank uses the overall cost)";
+    }
     for (var step = 0; step < stageCount - 1; step++) {
       var pair = names[step] + " to " + names[step + 1];
       byId("stage-rate-label-" + step).textContent = pair + " rate (%)";
@@ -193,10 +214,17 @@
     byId("reps").value = state.reps;
     byId("points").value = state.points;
     byId("whatif-deal").value = state.whatIf.deal;
+    byId("cost").value = state.cost;
     buildStages(state);
     buildSources(state);
     buildWhatIf(state);
+    buildWeights(state);
     refreshLabels(state);
+    if (state.weights.join("") !== "") byId("weights-details").open = true;
+    var costs = state.cost + state.sources.map(function (source) {
+      return source.cost;
+    }).join("");
+    if (costs !== "") byId("cost-details").open = true;
     if (state.sources.length > 0) byId("split-details").open = true;
     var whatIf = state.whatIf.deal !== "" || state.whatIf.rates.join("") !== "";
     if (whatIf) byId("whatif-details").open = true;
@@ -224,8 +252,11 @@
         share: byId("source-share-" + s).value,
         own: byId("source-own-" + s).checked === true,
         rates: rates,
+        cost: byId("source-cost-" + s).value,
       });
     }
+    var weights = [];
+    for (var month = 0; month < weightCount; month++) weights.push(byId("weight-" + month).value);
     return Calc.normalize({
       target: byId("target").value,
       period: byId("period").value,
@@ -236,6 +267,8 @@
       stages: stages,
       sources: sources,
       whatIf: { deal: byId("whatif-deal").value, rates: whatIfRates },
+      weights: weights,
+      cost: byId("cost").value,
     });
   }
 
@@ -298,6 +331,8 @@
   // Works everything out from what is typed and redraws the results.
   function render() {
     var state = readForm();
+    // A new period has a different number of months to weight.
+    if (state.weights.length !== weightCount) buildWeights(state);
     refreshLabels(state);
     var result = Calc.compute(state, todayIso());
     lastResult = result;
@@ -369,6 +404,35 @@
         tableRow(splitRows, stage.name, sources.map(function (source) {
           return Calc.formatCount(source.counts[index]);
         }).concat([Calc.formatCount(stage.count)]));
+      });
+    }
+
+    byId("month-block").hidden = !result.monthly.show;
+    byId("month-note").textContent = result.monthly.note;
+    var monthRows = byId("month-rows");
+    empty(monthRows);
+    if (result.monthly.show) {
+      var byMonth = Report.monthTable(result, Calc);
+      headRow(byId("month-head"), byMonth.headers);
+      byMonth.rows.forEach(function (cells, index) {
+        tableRow(monthRows, cells[0], cells.slice(1), index === byMonth.rows.length - 1 ? "total" : "");
+      });
+    }
+
+    var spend = result.spend;
+    var hasSpend = spend.total !== null;
+    byId("spend-block").hidden = !spend.active;
+    byId("spend-sentence").textContent = hasSpend ? spend.sentence : spend.note;
+    byId("spend-whatif").textContent = spend.whatIf ? spend.whatIf.sentence : "";
+    byId("spend-whatif").hidden = !spend.whatIf;
+    byId("spend-wrap").hidden = !(hasSpend && result.split.active);
+    var spendRows = byId("spend-rows");
+    empty(spendRows);
+    if (hasSpend && result.split.active) {
+      var bySource = Report.spendTable(result, Calc);
+      headRow(byId("spend-head"), bySource.headers);
+      bySource.rows.forEach(function (cells, index) {
+        tableRow(spendRows, cells[0], cells.slice(1), index === bySource.rows.length - 1 ? "total" : "");
       });
     }
 
