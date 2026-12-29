@@ -13,6 +13,12 @@
 //   s=Lead:25:5,...     stages, each name:rate:days
 //   c=Inbound:50:0:,... sources, each name:share:own:rate/rate/... (optional)
 //   w=:///27            what-if, deal:rate/rate/... (optional)
+//   m=20/30/50          monthly weights, one for each month of a quarter or
+//                       a year (optional, added after the first release)
+//   x=40:/60/           cost at the top of the funnel, overall:source/source/...
+//                       with one place for each source (optional, added after
+//                       the first release)
+// A link made before m and x existed has neither, and reads as it always did.
 // A number is plain digits with an optional decimal part. A name is percent
 // encoded. Anything that is not exactly this is ignored whole.
 (function (root) {
@@ -29,8 +35,9 @@
   var NAME = /^[A-Za-z0-9\-_.!~*'()%]{0,480}$/;
   var DATE = /^(\d{4}-\d{2}-\d{2})?$/;
   var PERIOD = /^(month|quarter|year)$/;
+  var MONTHS = { month: 1, quarter: 3, year: 12 };
   var REQUIRED = ["v", "t", "p", "d", "a", "n", "k", "s"];
-  var OPTIONAL = ["c", "w"];
+  var OPTIONAL = ["c", "w", "m", "x"];
 
   // A typed number as it goes into the link, or nothing when it is not a
   // plain number. Text is never copied into the link as it is.
@@ -66,6 +73,10 @@
     return out.join("/");
   }
 
+  function period(value) {
+    return typeof value === "string" && PERIOD.test(value) ? value : "quarter";
+  }
+
   // `state` is the set of inputs in the shape funnel.js normalize() returns.
   function encode(state) {
     var stages = state.stages;
@@ -73,7 +84,7 @@
     var parts = [
       "v=" + VERSION,
       "t=" + number(state.target),
-      "p=" + (PERIOD.test(state.period) ? state.period : "quarter"),
+      "p=" + period(state.period),
       "d=" + (typeof state.start === "string" && /^\d{4}-\d{2}-\d{2}$/.test(state.start) ? state.start : ""),
       "a=" + number(state.deal),
       "n=" + number(state.reps),
@@ -91,6 +102,14 @@
     var whatIf = state.whatIf || {};
     var whatIfRates = rates(whatIf.rates, steps);
     if (number(whatIf.deal) !== "" || /\d/.test(whatIfRates)) parts.push("w=" + number(whatIf.deal) + ":" + whatIfRates);
+    // The weights and the costs are only written when there is one to carry.
+    var months = MONTHS[period(state.period)];
+    var weights = rates(state.weights, months);
+    if (months > 1 && /\d/.test(weights)) parts.push("m=" + weights);
+    var costs = (state.sources || []).map(function (source) {
+      return number(source.cost);
+    }).join("/");
+    if (number(state.cost) !== "" || /\d/.test(costs)) parts.push("x=" + number(state.cost) + ":" + costs);
     return parts.join("&");
   }
 
@@ -155,7 +174,7 @@
         var sourceName = readName(parts[0]);
         var sourceRates = readRates(parts[3], steps);
         if (sourceName === null || sourceRates === null || !NUMBER.test(parts[1]) || !/^[01]$/.test(parts[2])) return null;
-        sources.push({ name: sourceName, share: parts[1], own: parts[2] === "1", rates: sourceRates });
+        sources.push({ name: sourceName, share: parts[1], own: parts[2] === "1", rates: sourceRates, cost: "" });
       }
     }
 
@@ -169,6 +188,32 @@
       whatIf = { deal: halves[0], rates: whatIfRates };
     }
 
+    // Monthly weights: exactly one for each month of the period, and none for
+    // a period of one month.
+    var weights = [];
+    var months = MONTHS[found.p];
+    for (var m = 0; m < months && months > 1; m++) weights.push("");
+    if ("m" in found) {
+      if (months === 1) return null;
+      weights = readRates(found.m, months);
+      if (weights === null) return null;
+    }
+
+    // Costs: the overall one, then one place for each source.
+    var cost = "";
+    if ("x" in found) {
+      var sides = found.x.split(":");
+      if (sides.length !== 2 || !NUMBER.test(sides[0])) return null;
+      cost = sides[0];
+      if (sources.length === 0) {
+        if (sides[1] !== "") return null;
+      } else {
+        var costs = readRates(sides[1], sources.length);
+        if (costs === null) return null;
+        for (var x = 0; x < sources.length; x++) sources[x].cost = costs[x];
+      }
+    }
+
     return {
       target: found.t,
       period: found.p,
@@ -179,6 +224,8 @@
       stages: stages,
       sources: sources,
       whatIf: whatIf,
+      weights: weights,
+      cost: cost,
     };
   }
 

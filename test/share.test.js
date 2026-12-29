@@ -7,9 +7,12 @@ const F = require("../funnel.js");
 
 const TODAY = "2026-12-28";
 const example = () => F.example(TODAY);
-const LINK =
+// The example's link as it was before monthly weights and costs existed. It
+// must keep loading for as long as the format is v=1.
+const OLD_LINK =
   "v=1&t=500000&p=quarter&d=2027-01-01&a=18000&n=4&k=5&s=Lead:25:5,Qualified%20lead:40:10,Meeting:50:21,Opportunity:22:60,Closed%20won::" +
   "&c=Inbound:50:0:///,Outbound:30:1:10/30/50/20,Partner:20:0:///&w=:///27";
+const LINK = OLD_LINK + "&m=20/30/50&x=40:/60/";
 const SMALL = "v=1&t=100&p=month&d=&a=10&n=&k=5&s=A:50:,B::";
 const back = (state) => F.normalize(Share.decode(Share.encode(state)));
 
@@ -208,4 +211,179 @@ test("control characters hidden in an encoded name are turned into spaces", () =
 test("the share module touches nothing but text", () => {
   const source = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "share.js"), "utf8");
   assert.doesNotMatch(source, /\bdocument\b|\bwindow\b|\blocation\b|\bhistory\b|\bnavigator\b/);
+});
+
+// Monthly weights (m) and costs (x). Both were added after the first
+// release, as optional keys of the same v=1 format.
+
+test("a link made before weights and costs existed still loads, with no weights and no costs", () => {
+  const decoded = Share.decode(OLD_LINK);
+  assert.notEqual(decoded, null);
+  assert.deepEqual(decoded.weights, ["", "", ""]);
+  assert.equal(decoded.cost, "");
+  assert.deepEqual(decoded.sources.map((source) => source.cost), ["", "", ""]);
+  const old = F.compute(decoded, TODAY);
+  const now = F.compute(example(), TODAY);
+  ["deals", "stages", "split", "sensitivity", "whatIf", "warnings", "problems"].forEach((key) => assert.deepEqual(old[key], now[key], key));
+  assert.equal(old.monthly.active, false);
+  assert.equal(old.monthly.show, false);
+  assert.equal(old.spend.active, false);
+});
+
+test("an old link reads into exactly the fields it always held", () => {
+  const strip = (state) => {
+    const copy = JSON.parse(JSON.stringify(state));
+    delete copy.weights;
+    delete copy.cost;
+    copy.sources.forEach((source) => delete source.cost);
+    return copy;
+  };
+  assert.deepEqual(strip(Share.decode(SMALL)), {
+    target: "100", period: "month", start: "", deal: "10", reps: "", points: "5",
+    stages: [{ name: "A", rate: "50", days: "" }, { name: "B", rate: "", days: "" }],
+    sources: [],
+    whatIf: { deal: "", rates: [""] },
+  });
+  assert.deepEqual(strip(Share.decode(OLD_LINK)), strip(example()));
+  const opening = "v=1&t=&p=quarter&d=2027-01-01&a=&n=&k=5&s=Lead::,Qualified%20lead::,Meeting::,Opportunity::,Closed%20won::";
+  assert.deepEqual(F.normalize(Share.decode(opening)), F.emptyState(TODAY));
+});
+
+test("an old link written out again is the same text, with nothing added", () => {
+  assert.equal(Share.encode(F.normalize(Share.decode(OLD_LINK))), OLD_LINK);
+  assert.equal(Share.encode(F.normalize(Share.decode(SMALL))), SMALL);
+});
+
+test("weights are written only when there is one, and only for a quarter or a year", () => {
+  const state = example();
+  state.weights = ["", "", ""];
+  assert.doesNotMatch(Share.encode(state), /&m=/);
+  state.weights = ["", "0", ""];
+  assert.match(Share.encode(state), /&m=\/0\/(&|$)/);
+  const month = F.normalize(Object.assign(example(), { period: "month" }));
+  assert.doesNotMatch(Share.encode(month), /&m=/);
+  // Even a set of inputs that was not made well formed first cannot put weights on a month.
+  assert.doesNotMatch(Share.encode(Object.assign(example(), { period: "month" })), /&m=/);
+});
+
+test("twelve weights for a year survive the round trip", () => {
+  const weights = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11.5", ""];
+  const state = F.normalize(Object.assign(example(), { period: "year", weights }));
+  assert.match(Share.encode(state), /&m=1\/2\/3\/4\/5\/6\/7\/8\/9\/10\/11\.5\/&/);
+  assert.deepEqual(back(state), state);
+  assert.deepEqual(back(state).weights, weights);
+});
+
+test("costs survive the round trip with no sources, with some, and with only source costs", () => {
+  const none = example();
+  none.sources = [];
+  assert.match(Share.encode(none), /&x=40:$/);
+  assert.deepEqual(back(none), F.normalize(none));
+  const only = example();
+  only.cost = "";
+  assert.match(Share.encode(only), /&x=:\/60\/$/);
+  assert.deepEqual(back(only), F.normalize(only));
+  const all = example();
+  all.sources.forEach((source, index) => (source.cost = String(index * 2.5)));
+  assert.match(Share.encode(all), /&x=40:0\/2\.5\/5$/);
+  assert.deepEqual(back(all), F.normalize(all));
+  const one = example();
+  one.sources = [one.sources[0]];
+  assert.match(Share.encode(one), /&x=40:$/);
+  assert.deepEqual(back(one), F.normalize(one));
+});
+
+test("the cost key is left out when there is no cost anywhere", () => {
+  const state = example();
+  state.cost = "";
+  state.sources.forEach((source) => (source.cost = ""));
+  assert.doesNotMatch(Share.encode(state), /&x=/);
+  assert.deepEqual(back(state), F.normalize(state));
+});
+
+test("a weight or a cost that is not a plain number is written as blank, never as its own text", () => {
+  const state = example();
+  state.weights = ["-5", "<b>", "2"];
+  state.cost = "=1+1";
+  state.sources[0].cost = "javascript:alert(1)";
+  state.sources[1].cost = "1e9";
+  state.sources[2].cost = "7";
+  const encoded = Share.encode(state);
+  assert.match(encoded, /&m=\/\/2&x=:\/\/7$/);
+  assert.doesNotMatch(encoded, /script|alert|1e9|<|=1\+1/);
+  assert.notEqual(Share.decode(encoded), null);
+});
+
+test("the two new keys can come in either order, like the other optional keys", () => {
+  const a = Share.decode(OLD_LINK + "&m=20/30/50&x=40:/60/");
+  const b = Share.decode(OLD_LINK + "&x=40:/60/&m=20/30/50");
+  assert.notEqual(a, null);
+  assert.deepEqual(a, b);
+  assert.deepEqual(F.normalize(a), example());
+});
+
+const QUARTER = "v=1&t=100&p=quarter&d=&a=10&n=&k=5&s=A:50:,B::";
+const hostileNew = [
+  ["weights on a period of one month", SMALL + "&m=1"],
+  ["an empty weight list on a period of one month", SMALL + "&m="],
+  ["two weights for a quarter", QUARTER + "&m=1/2"],
+  ["four weights for a quarter", QUARTER + "&m=1/2/3/4"],
+  ["three weights for a year", QUARTER.replace("p=quarter", "p=year") + "&m=1/2/3"],
+  ["thirteen weights for a year", QUARTER.replace("p=quarter", "p=year") + "&m=" + "1/".repeat(12) + "1"],
+  ["a negative weight", QUARTER + "&m=1/-2/3"],
+  ["a weight in exponent form", QUARTER + "&m=1/1e5/3"],
+  ["a weight that is text", QUARTER + "&m=1/two/3"],
+  ["a weight with markup", QUARTER + "&m=1/<b>/3"],
+  ["a weight with 16 digits", QUARTER + "&m=1/" + "9".repeat(16) + "/3"],
+  ["weights joined by commas", QUARTER + "&m=1,2,3"],
+  ["weights given twice", QUARTER + "&m=1/2/3&m=1/2/3"],
+  ["a cost with no colon", QUARTER + "&x=40"],
+  ["a cost with two colons", QUARTER + "&x=40::"],
+  ["a negative cost", QUARTER + "&x=-40:"],
+  ["a cost that is text", QUARTER + "&x=forty:"],
+  ["a cost that is a formula", QUARTER + "&x==1+1:"],
+  ["a cost with markup", QUARTER + "&x=<script>alert(1)</script>:"],
+  ["a source cost when there are no sources", QUARTER + "&x=40:5"],
+  ["source cost places when there are no sources", QUARTER + "&x=40:/"],
+  ["too few source costs", QUARTER + "&c=S:50:0:,T:50:0:&x=40:5"],
+  ["too many source costs", QUARTER + "&c=S:50:0:,T:50:0:&x=40:5/6/7"],
+  ["a source cost that is text", QUARTER + "&c=S:50:0:,T:50:0:&x=40:5/six"],
+  ["a negative source cost", QUARTER + "&c=S:50:0:,T:50:0:&x=40:5/-6"],
+  ["a cost given twice", QUARTER + "&x=40:&x=41:"],
+  ["a prototype key next to the new keys", QUARTER + "&m=1/2/3&x=40:&__proto__=1"],
+  ["a fifth optional key", QUARTER + "&c=S:50:0:&w=:&m=1/2/3&x=40:&y=1"],
+  ["a megabyte of weights", QUARTER + "&m=" + "1/".repeat(500000) + "1"],
+];
+for (const [name, fragment] of hostileNew) {
+  test(`a link with ${name} is ignored whole`, () => {
+    assert.equal(Share.decode(fragment), null);
+    assert.equal(Share.decode("#" + fragment), null);
+  });
+}
+
+test("the well formed versions of those links are read", () => {
+  assert.deepEqual(Share.decode(QUARTER + "&m=1/2/3").weights, ["1", "2", "3"]);
+  assert.deepEqual(Share.decode(QUARTER + "&m=//").weights, ["", "", ""]);
+  assert.equal(Share.decode(QUARTER + "&x=40:").cost, "40");
+  assert.equal(Share.decode(QUARTER + "&x=:").cost, "");
+  assert.equal(Share.decode(SMALL + "&x=0.5:").cost, "0.5");
+  assert.deepEqual(Share.decode(QUARTER + "&c=S:50:0:,T:50:0:&x=:5/").sources.map((source) => source.cost), ["5", ""]);
+  // The costs are read whichever side of the sources they come on.
+  assert.deepEqual(Share.decode(QUARTER + "&x=:5/&c=S:50:0:,T:50:0:").sources.map((source) => source.cost), ["5", ""]);
+});
+
+test("a decoded link with weights and costs holds only short text, true or false, and lists", () => {
+  const decoded = Share.decode(LINK);
+  assert.deepEqual(Object.keys(decoded).sort(), ["cost", "deal", "period", "points", "reps", "sources", "stages", "start", "target", "weights", "whatIf"]);
+  decoded.weights.concat([decoded.cost]).concat(decoded.sources.map((source) => source.cost)).forEach((value) => {
+    assert.equal(typeof value, "string");
+    assert.match(value, /^(\d{1,15}(\.\d{1,6})?)?$/);
+  });
+});
+
+test("the reader knows twelve keys and no others", () => {
+  const source = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "share.js"), "utf8");
+  assert.match(source, /var REQUIRED = \["v", "t", "p", "d", "a", "n", "k", "s"\];/);
+  assert.match(source, /var OPTIONAL = \["c", "w", "m", "x"\];/);
+  assert.match(source, /var VERSION = "1";/);
 });
