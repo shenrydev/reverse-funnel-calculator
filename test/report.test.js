@@ -190,6 +190,9 @@ for (const [name, escaped] of [
   ["back\\slash", "back\\\\slash"],
   ["R&D", "R&amp;D"],
   ["<img src=x onerror=alert(1)>", "&lt;img src=x onerror=alert(1)&gt;"],
+  ["jo@corp.example", "jo\\@corp.example"],
+  ["Leads (ask sam.lee@team.example)", "Leads (ask sam.lee\\@team.example)"],
+  ["@handle and a@b", "\\@handle and a\\@b"],
 ]) {
   test(`a stage named ${JSON.stringify(name.slice(0, 16))} is escaped everywhere in the summary`, () => {
     const state = F.example(TODAY);
@@ -211,6 +214,21 @@ test("a name with line breaks cannot start a new line, a heading or a table row"
   const text = summary(state);
   assert.doesNotMatch(text, /^## Injected/m);
   assert.equal(text.split("\n").filter((line) => line.startsWith("## ")).length, 1);
+});
+
+test("an email address in a name is never left bare, so it cannot become a mailto link", () => {
+  assert.equal(Report.escapeMarkdown("jo@corp.example"), "jo\\@corp.example");
+  assert.equal(Report.escapeMarkdown("mailto:jo@corp.example"), "mailto\\:jo\\@corp.example");
+  const state = F.example(TODAY);
+  state.stages[0].name = "jo@corp.example";
+  state.stages[4].name = "won@corp.example";
+  state.sources[0].name = "in@corp.example";
+  const text = summary(state);
+  // Every "@" in the summary has a backslash in front of it.
+  assert.ok(text.includes("\\@corp.example"));
+  assert.doesNotMatch(text, /(^|[^\\])@/);
+  // The backslash is escaped first, so a typed backslash cannot undo the escape.
+  assert.equal(Report.escapeMarkdown("jo\\@corp.example"), "jo\\\\\\@corp.example");
 });
 
 test("escapeMarkdown handles nothing, numbers and very long text", () => {

@@ -3,7 +3,8 @@
 // `result` is what funnel.js compute() returned and `format` is funnel.js
 // itself, which holds the number and date formats. Every typed name is
 // escaped before it goes into Markdown, so a stage or source name cannot add
-// Markdown or HTML, break a table, or become a link.
+// Markdown or HTML, break a table, or become a link. A bare email address
+// would be turned into a mailto link, so "@" is escaped as well.
 (function (root) {
   "use strict";
 
@@ -38,7 +39,7 @@
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/[|`*_\[\]~#]/g, "\\$&")
+      .replace(/[|`*_\[\]~#@]/g, "\\$&")
       .replace(/\b(https?|ftp|mailto):/gi, "$1\\:")
       .replace(/\bwww\./gi, function (match) {
         return match.slice(0, 3) + "\\.";
