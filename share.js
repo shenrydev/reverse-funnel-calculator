@@ -19,8 +19,13 @@
 //                       with one place for each source (optional, added after
 //                       the first release)
 // A link made before m and x existed has neither, and reads as it always did.
-// A number is plain digits with an optional decimal part. A name is percent
-// encoded. Anything that is not exactly this is ignored whole.
+// A number is plain digits with an optional decimal part, at most 15 digits
+// before the point and 6 after. A name is percent encoded. Anything that is
+// not exactly this is ignored whole.
+//
+// The link holds every value the page works with, or it is not made at all:
+// check() names each field that cannot be carried, and the page refuses to
+// copy a link while there is one.
 (function (root) {
   "use strict";
 
@@ -39,11 +44,62 @@
   var REQUIRED = ["v", "t", "p", "d", "a", "n", "k", "s"];
   var OPTIONAL = ["c", "w", "m", "x"];
 
-  // A typed number as it goes into the link, or nothing when it is not a
-  // plain number. Text is never copied into the link as it is.
-  function number(value) {
+  // What a number field can hold that funnel.js reads as a number, without a
+  // sign: "12", "12.", "12.5" or ".5".
+  var TYPED = /^(\d+\.?\d*|\.\d+)$/;
+  var MAX_WHOLE = 15;
+  var MAX_DECIMALS = 6;
+
+  // Adds one to a number written as digits.
+  function addOne(digits) {
+    var out = "";
+    var carry = 1;
+    for (var i = digits.length - 1; i >= 0; i--) {
+      var sum = digits.charCodeAt(i) - 48 + carry;
+      carry = sum > 9 ? 1 : 0;
+      out = String(sum % 10) + out;
+    }
+    return carry ? "1" + out : out;
+  }
+
+  // A typed number as the link can hold it. `how` says what happened:
+  //   "blank"    nothing was typed
+  //   "same"     carried with the same value, perhaps written another way,
+  //              such as ".5" as "0.5"
+  //   "rounded"  carried rounded to 6 decimals
+  //   "refused"  cannot be carried: not a plain number, negative, too long
+  //              before the point, or so small that rounding would make it 0
+  // The work is done on the digits as text, so no precision is lost.
+  function carry(value) {
     var text = typeof value === "number" && isFinite(value) ? String(value) : typeof value === "string" ? value.trim() : "";
-    return NUMBER.test(text) ? text : "";
+    if (text === "") return { text: "", how: "blank" };
+    if (NUMBER.test(text)) return { text: text, how: "same" };
+    if (!TYPED.test(text)) return { text: "", how: "refused" };
+    var cut = text.indexOf(".");
+    var whole = (cut < 0 ? text : text.slice(0, cut)).replace(/^0+/, "");
+    var part = cut < 0 ? "" : text.slice(cut + 1);
+    var how = "same";
+    if (part.length > MAX_DECIMALS) {
+      var dropped = part.slice(MAX_DECIMALS);
+      var kept = whole + part.slice(0, MAX_DECIMALS);
+      if (/[1-9]/.test(dropped)) {
+        how = "rounded";
+        if (dropped.charAt(0) >= "5") kept = addOne(kept);
+      }
+      whole = kept.slice(0, kept.length - MAX_DECIMALS).replace(/^0+/, "");
+      part = kept.slice(kept.length - MAX_DECIMALS);
+    }
+    part = part.replace(/0+$/, "");
+    if (whole.length > MAX_WHOLE) return { text: "", how: "refused" };
+    // A number above 0 is never rounded down to 0, which would change what it means.
+    if (how === "rounded" && whole === "" && part === "") return { text: "", how: "refused" };
+    return { text: (whole === "" ? "0" : whole) + (part === "" ? "" : "." + part), how: how };
+  }
+
+  // A typed number as it goes into the link, or nothing when it cannot be
+  // carried. Text is never copied into the link as it is.
+  function number(value) {
+    return carry(value).text;
   }
 
   function cleanName(value) {
@@ -111,6 +167,56 @@
     }).join("/");
     if (number(state.cost) !== "" || /\d/.test(costs)) parts.push("x=" + number(state.cost) + ":" + costs);
     return parts.join("&");
+  }
+
+  // Looks at every field before a link is made. Returns the fields the link
+  // cannot carry, and the fields it carries rounded to 6 decimals, each in
+  // words, and whether the link would be longer than the reader allows. A
+  // link is only copied when `refused` is empty and `tooLong` is false.
+  function check(state) {
+    var refused = [];
+    var rounded = [];
+    var stages = state.stages;
+    var steps = stages.length - 1;
+    function look(value, label) {
+      var how = carry(value).how;
+      if (how === "refused") refused.push(label);
+      else if (how === "rounded") rounded.push(label);
+    }
+    function lookName(value, label) {
+      if (cleanName(value) !== "" && name(value) === "") refused.push(label);
+    }
+    function stageName(index) {
+      return cleanName(stages[index].name) || "Stage " + (index + 1);
+    }
+    function step(index) {
+      return stageName(index) + " to " + stageName(index + 1);
+    }
+    look(state.target, "the revenue target");
+    look(state.deal, "the average deal size");
+    look(state.reps, "the number of reps");
+    look(state.points, "the sensitivity points");
+    stages.forEach(function (stage, index) {
+      lookName(stage.name, "the name of stage " + (index + 1));
+      if (index === steps) return;
+      look(stage.rate, "the " + step(index) + " rate");
+      look(stage.days, "the days from " + step(index));
+    });
+    (state.sources || []).forEach(function (source, index) {
+      var label = cleanName(source.name) || "Source " + (index + 1);
+      lookName(source.name, "the name of source " + (index + 1));
+      look(source.share, label + ": the share");
+      for (var i = 0; i < steps; i++) look(Array.isArray(source.rates) ? source.rates[i] : "", label + ": the " + step(i) + " rate");
+      look(source.cost, label + ": the cost");
+    });
+    var whatIf = state.whatIf || {};
+    look(whatIf.deal, "the what-if deal size");
+    for (var w = 0; w < steps; w++) look(Array.isArray(whatIf.rates) ? whatIf.rates[w] : "", "the what-if " + step(w) + " rate");
+    var months = MONTHS[period(state.period)];
+    for (var m = 0; m < months && months > 1; m++) look(Array.isArray(state.weights) ? state.weights[m] : "", "the weight for month " + (m + 1));
+    look(state.cost, "the cost");
+    // The "#" in front counts towards the length the reader allows.
+    return { refused: refused, rounded: rounded, tooLong: encode(state).length + 1 > MAX_LENGTH };
   }
 
   function readName(text) {
@@ -229,7 +335,7 @@
     };
   }
 
-  var api = { VERSION: VERSION, MAX_LENGTH: MAX_LENGTH, encode: encode, decode: decode };
+  var api = { VERSION: VERSION, MAX_LENGTH: MAX_LENGTH, encode: encode, decode: decode, check: check };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RevFunnelShare = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

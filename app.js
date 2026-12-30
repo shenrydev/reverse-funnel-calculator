@@ -587,8 +587,25 @@
     copyText(Report.buildSummary(lastResult, Calc), "Summary copied.", "Copy this summary by hand");
   });
 
+  // A link is only copied when it can hold every value on the page. A field
+  // the link cannot carry is named, and nothing is copied.
   byId("copy-link").addEventListener("click", function () {
-    copyText(inputsLink(), "Link copied. Anyone with it can see these numbers.", "Copy this link by hand");
+    var check = Share.check(readForm());
+    if (check.refused.length > 0) {
+      byId("copy-status").textContent =
+        "Link not copied. A link cannot carry " + check.refused.join("; ") +
+        ". It holds plain numbers of 0 or more, with at most 15 digits before the point and 6 after. Change " +
+        (check.refused.length === 1 ? "that field" : "those fields") + " and try again.";
+      return;
+    }
+    if (check.tooLong) {
+      byId("copy-status").textContent =
+        "Link not copied. With names this long the link would be longer than the " + Share.MAX_LENGTH +
+        " characters a link may be. Shorten a stage or source name and try again.";
+      return;
+    }
+    var rounded = check.rounded.length === 0 ? "" : " Rounded to 6 decimals in the link: " + check.rounded.join("; ") + ".";
+    copyText(inputsLink(), "Link copied." + rounded + " Anyone with it can see these numbers.", "Copy this link by hand");
   });
 
   byId("save-csv").addEventListener("click", function () {

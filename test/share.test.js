@@ -387,3 +387,177 @@ test("the reader knows twelve keys and no others", () => {
   assert.match(source, /var OPTIONAL = \["c", "w", "m", "x"\];/);
   assert.match(source, /var VERSION = "1";/);
 });
+
+// What the calculator reads as a number and what the link carries must be the
+// same set of values, or the copy must be refused. A link never drops a field
+// without saying so.
+const withField = (text) => {
+  const state = example();
+  state.stages[0].rate = text;
+  return state;
+};
+
+for (const [typed, written] of [
+  [".5", "0.5"],
+  ["5.", "5"],
+  ["0005", "0005"],
+  ["33.3333333", "33.333333"],
+  ["33.3333335", "33.333334"],
+  ["0.9999999", "1"],
+  ["99.99999951", "100"],
+  ["12.5000000000", "12.5"],
+  ["0000000000000000012.5", "12.5"],
+  ["999999999999999", "999999999999999"],
+]) {
+  test(`the typed number ${typed} goes into the link as ${written}`, () => {
+    const encoded = Share.encode(withField(typed));
+    assert.match(encoded, new RegExp("&s=Lead:" + written.replace(".", "\\.") + ":5,"));
+    const decoded = Share.decode(encoded);
+    assert.equal(decoded.stages[0].rate, written);
+    assert.equal(Share.check(withField(typed)).refused.length, 0);
+    // The value is the same to within the rounding to 6 decimals.
+    assert.ok(Math.abs(F.toNumber(decoded.stages[0].rate) - F.toNumber(typed)) <= 5e-7);
+  });
+}
+
+test("a number is only called rounded when its value changed", () => {
+  assert.deepEqual(Share.check(withField("33.3333333")).rounded, ["the Lead to Qualified lead rate"]);
+  for (const typed of [".5", "5.", "12.5000000000", "0005", "25"]) assert.deepEqual(Share.check(withField(typed)).rounded, [], typed);
+});
+
+for (const typed of ["-5", "1e5", "0.0000001", ".00000049", "1234567890123456", "1000000000000000", "999999999999999.9999999", "abc", "1,000", "0x10", "+5", "5 5"]) {
+  test(`the typed value ${typed} is refused at copy time, with the field named`, () => {
+    const check = Share.check(withField(typed));
+    assert.deepEqual(check.refused, ["the Lead to Qualified lead rate"]);
+    // The link itself never holds the text as typed.
+    assert.match(Share.encode(withField(typed)), /&s=Lead::5,/);
+  });
+}
+
+test("the example and the opening page have nothing refused and nothing rounded", () => {
+  assert.deepEqual(Share.check(example()), { refused: [], rounded: [], tooLong: false });
+  assert.deepEqual(Share.check(F.emptyState(TODAY)), { refused: [], rounded: [], tooLong: false });
+});
+
+test("every kind of field is looked at, and each is named in words", () => {
+  const state = example();
+  const bad = "-1";
+  state.target = bad;
+  state.deal = bad;
+  state.reps = bad;
+  state.points = bad;
+  state.stages[1].rate = bad;
+  state.stages[2].days = bad;
+  state.sources[0].share = bad;
+  state.sources[1].rates[3] = bad;
+  state.sources[2].cost = bad;
+  state.sources[2].name = "";
+  state.whatIf.deal = bad;
+  state.whatIf.rates[0] = bad;
+  state.weights[2] = bad;
+  state.cost = bad;
+  assert.deepEqual(Share.check(state).refused, [
+    "the revenue target",
+    "the average deal size",
+    "the number of reps",
+    "the sensitivity points",
+    "the Qualified lead to Meeting rate",
+    "the days from Meeting to Opportunity",
+    "Inbound: the share",
+    "Outbound: the Opportunity to Closed won rate",
+    "Source 3: the cost",
+    "the what-if deal size",
+    "the what-if Lead to Qualified lead rate",
+    "the weight for month 3",
+    "the cost",
+  ]);
+});
+
+test("a name the link cannot hold is refused too, not left out without a word", () => {
+  const state = example();
+  state.stages[0].name = "bad\ud83d";
+  state.sources[1].name = "\udc00x";
+  assert.deepEqual(Share.check(state).refused, ["the name of stage 1", "the name of source 2"]);
+});
+
+// A small fixed random source, so the run is the same every time.
+function randomSource(seed) {
+  let value = seed;
+  return () => {
+    value = (value * 1664525 + 1013904223) % 4294967296;
+    return value / 4294967296;
+  };
+}
+
+// Text that funnel.js toNumber reads as a number, of every shape a field can hold.
+function typedNumbers(count) {
+  const random = randomSource(20261230);
+  const digits = (length) => Array.from({ length }, () => String(Math.floor(random() * 10))).join("");
+  const out = [];
+  while (out.length < count) {
+    const whole = digits(Math.floor(random() * 19));
+    const dot = random() < 0.7;
+    const part = dot ? digits(Math.floor(random() * 11)) : "";
+    const text = (random() < 0.1 ? "-" : "") + whole + (dot ? "." : "") + part;
+    if (text.length <= 24 && F.toNumber(text) !== null) out.push(text);
+  }
+  return out;
+}
+
+// Each way a number field reaches the link, as [set, get].
+const fieldKinds = [
+  ["target", (s, v) => (s.target = v), (d) => d.target],
+  ["deal", (s, v) => (s.deal = v), (d) => d.deal],
+  ["reps", (s, v) => (s.reps = v), (d) => d.reps],
+  ["points", (s, v) => (s.points = v), (d) => d.points],
+  ["stage rate", (s, v) => (s.stages[2].rate = v), (d) => d.stages[2].rate],
+  ["stage days", (s, v) => (s.stages[3].days = v), (d) => d.stages[3].days],
+  ["source share", (s, v) => (s.sources[0].share = v), (d) => d.sources[0].share],
+  ["source rate", (s, v) => (s.sources[1].rates[2] = v), (d) => d.sources[1].rates[2]],
+  ["source cost", (s, v) => (s.sources[2].cost = v), (d) => d.sources[2].cost],
+  ["what-if deal", (s, v) => (s.whatIf.deal = v), (d) => d.whatIf.deal],
+  ["what-if rate", (s, v) => (s.whatIf.rates[1] = v), (d) => d.whatIf.rates[1]],
+  ["weight", (s, v) => (s.weights[1] = v), (d) => d.weights[1]],
+  ["cost", (s, v) => (s.cost = v), (d) => d.cost],
+];
+
+test("every number the calculator accepts either makes the round trip or is refused at copy time", () => {
+  const samples = typedNumbers(600).concat([".5", "5.", "0.", ".0", "33.3333333", "1000000000000000", "999999999999999.999999", "0.0000004", "0.0000005", "00000000000000000000001", "-0", "-.5"]);
+  let carried = 0;
+  let refused = 0;
+  samples.forEach((typed, index) => {
+    const [kind, set, get] = fieldKinds[index % fieldKinds.length];
+    // What the page hands over: the typed text after funnel.js has cut it to size.
+    const state = example();
+    set(state, typed);
+    const normal = F.normalize(state);
+    const held = get(normal);
+    assert.notEqual(F.toNumber(held), null, `${kind} ${typed}`);
+    const check = Share.check(normal);
+    if (check.refused.length > 0) {
+      refused += 1;
+      assert.equal(check.refused.length, 1, `${kind} ${typed}`);
+      return;
+    }
+    carried += 1;
+    const decoded = Share.decode("#" + Share.encode(normal));
+    assert.notEqual(decoded, null, `${kind} ${typed}`);
+    const after = get(decoded);
+    assert.notEqual(after, "", `${kind} ${typed} was dropped`);
+    const was = F.toNumber(held);
+    const is = F.toNumber(after);
+    if (check.rounded.length === 0) assert.equal(is, was, `${kind} ${typed}`);
+    else assert.ok(Math.abs(is - was) <= 5e-7 + Math.abs(was) * 1e-15, `${kind} ${typed}`);
+    // Everything else on the page is untouched by the trip.
+    set(decoded, held);
+    assert.deepEqual(F.normalize(decoded), normal, `${kind} ${typed}`);
+    // A value that needed no rounding gives the very same results.
+    if (check.rounded.length === 0) {
+      set(decoded, after);
+      assert.deepEqual(F.compute(decoded, TODAY).stages, F.compute(normal, TODAY).stages, `${kind} ${typed}`);
+    }
+  });
+  // Both outcomes really happen in the sample.
+  assert.ok(carried > 100, String(carried));
+  assert.ok(refused > 100, String(refused));
+});

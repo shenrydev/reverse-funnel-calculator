@@ -768,6 +768,42 @@ test("the copied link holds the inputs, and opening it restores them and cleans 
   assert.deepEqual(opened.replaced, [PAGE]);
 });
 
+test("a number the link has to rewrite is carried, and the status line says when it was rounded", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.type("stage-rate-0", ".5");
+  page.type("stage-rate-1", "33.3333333");
+  page.click("copy-link");
+  assert.equal(page.copied.length, 1);
+  assert.match(page.copied[0], /&s=Lead:0\.5:5,Qualified%20lead:33\.333333:10,/);
+  assert.equal(page.text("copy-status"), "Link copied. Rounded to 6 decimals in the link: the Qualified lead to Meeting rate. Anyone with it can see these numbers.");
+  const opened = openPage(page.copied[0].slice(PAGE.length));
+  assert.equal(opened.get("stage-rate-0").value, "0.5");
+  assert.equal(opened.get("stage-rate-1").value, "33.333333");
+  assert.equal(opened.rows("stage-rows")[0][2], page.rows("stage-rows")[0][2]);
+});
+
+test("a value the link cannot carry stops the copy, and the field is named", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.type("target", "-500000");
+  page.type("stage-days-2", "1e2");
+  page.click("copy-link");
+  assert.deepEqual(page.copied, []);
+  assert.equal(page.get("copy-box").hidden, true);
+  assert.equal(
+    page.text("copy-status"),
+    "Link not copied. A link cannot carry the revenue target; the days from Meeting to Opportunity. It holds plain numbers of 0 or more, " +
+      "with at most 15 digits before the point and 6 after. Change those fields and try again."
+  );
+  // Once the fields are put right the link is copied as before.
+  page.type("target", "500000");
+  page.type("stage-days-2", "21");
+  page.click("copy-link");
+  assert.deepEqual(page.copied, [PAGE + EXAMPLE_LINK]);
+  assert.equal(page.text("copy-status"), "Link copied. Anyone with it can see these numbers.");
+});
+
 test("a link pasted into a page that is already open replaces the inputs", () => {
   const page = openPage();
   page.type("target", "999");
