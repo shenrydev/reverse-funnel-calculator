@@ -190,9 +190,9 @@ for (const [name, escaped] of [
   ["back\\slash", "back\\\\slash"],
   ["R&D", "R&amp;D"],
   ["<img src=x onerror=alert(1)>", "&lt;img src=x onerror=alert(1)&gt;"],
-  ["jo@corp.example", "jo\\@corp.example"],
-  ["Leads (ask sam.lee@team.example)", "Leads (ask sam.lee\\@team.example)"],
-  ["@handle and a@b", "\\@handle and a\\@b"],
+  ["jo@corp.example", "jo@<!-- -->corp.example"],
+  ["Leads (ask sam.lee@team.example)", "Leads (ask sam.lee@<!-- -->team.example)"],
+  ["@handle and a@b", "@<!-- -->handle and a@<!-- -->b"],
 ]) {
   test(`a stage named ${JSON.stringify(name.slice(0, 16))} is escaped everywhere in the summary`, () => {
     const state = F.example(TODAY);
@@ -216,19 +216,26 @@ test("a name with line breaks cannot start a new line, a heading or a table row"
   assert.equal(text.split("\n").filter((line) => line.startsWith("## ")).length, 1);
 });
 
-test("an email address in a name is never left bare, so it cannot become a mailto link", () => {
-  assert.equal(Report.escapeMarkdown("jo@corp.example"), "jo\\@corp.example");
-  assert.equal(Report.escapeMarkdown("mailto:jo@corp.example"), "mailto\\:jo\\@corp.example");
+test("an email address in a name is split after the at sign, so it cannot become a mailto link or a mention", () => {
+  // A backslash or an entity does not stop the link: the renderer joins the
+  // text again first. An empty HTML comment splits it and shows nothing.
+  assert.equal(Report.escapeMarkdown("jo@corp.example"), "jo@<!-- -->corp.example");
+  assert.equal(Report.escapeMarkdown("mailto:jo@corp.example"), "mailto\\:jo@<!-- -->corp.example");
+  assert.equal(Report.escapeMarkdown("Ask @someone now"), "Ask @<!-- -->someone now");
+  assert.equal(Report.escapeMarkdown("a@b@c.example"), "a@<!-- -->b@<!-- -->c.example");
+  // An at sign with no letter or digit after it starts nothing and is left alone.
+  assert.equal(Report.escapeMarkdown("5 @ 20 and x@"), "5 @ 20 and x@");
+  // The only markup the escape ever adds is that one fixed comment.
+  assert.equal(Report.escapeMarkdown("<b>jo@corp.example</b>"), "&lt;b&gt;jo@<!-- -->corp.example&lt;/b&gt;");
   const state = F.example(TODAY);
   state.stages[0].name = "jo@corp.example";
   state.stages[4].name = "won@corp.example";
   state.sources[0].name = "in@corp.example";
   const text = summary(state);
-  // Every "@" in the summary has a backslash in front of it.
-  assert.ok(text.includes("\\@corp.example"));
-  assert.doesNotMatch(text, /(^|[^\\])@/);
-  // The backslash is escaped first, so a typed backslash cannot undo the escape.
-  assert.equal(Report.escapeMarkdown("jo\\@corp.example"), "jo\\\\\\@corp.example");
+  assert.ok(text.includes("jo@<!-- -->corp.example"));
+  // No "@" in the summary is followed straight by a letter or a digit.
+  assert.doesNotMatch(text, /@[A-Za-z0-9]/);
+  assert.doesNotMatch(text.replace(/<!-- -->/g, ""), /<|>/);
 });
 
 test("escapeMarkdown handles nothing, numbers and very long text", () => {
@@ -534,7 +541,7 @@ for (const [name, escaped] of [
   ["<script>alert(1)</script>", "&lt;script&gt;alert(1)&lt;/script&gt;"],
   ["a | b", "a \\| b"],
   ["[x](http://bad.example)", "\\[x\\](http\\://bad.example)"],
-  ["jo@corp.example", "jo\\@corp.example"],
+  ["jo@corp.example", "jo@<!-- -->corp.example"],
   ["**bold**", "\\*\\*bold\\*\\*"],
 ]) {
   test(`a name of ${JSON.stringify(name.slice(0, 12))} is escaped in the source funnel and the actuals`, () => {
@@ -552,8 +559,8 @@ for (const [name, escaped] of [
     const actuals = section(text, "Actuals so far against the plan");
     assert.ok(actuals.includes("| " + escaped + " | 910 | 800 | Behind by 110 |"), "actuals row");
     assert.ok(actuals.includes("Furthest behind is " + escaped + "2: 30 so far"), "sentence");
-    assert.doesNotMatch(text, /<|>/);
-    assert.doesNotMatch(text, /(^|[^\\])@/);
+    assert.doesNotMatch(text.replace(/<!-- -->/g, ""), /<|>/);
+    assert.doesNotMatch(text, /@[A-Za-z0-9]/);
     assert.doesNotMatch(text.replace(/\\\[/g, "").replace(/\\\]/g, ""), /\[x\]\(/);
   });
 }
