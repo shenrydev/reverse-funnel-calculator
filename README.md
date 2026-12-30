@@ -22,13 +22,15 @@ The built-in example, with made-up numbers, at 1280 pixels wide.
 - **Full cycle:** the days between each pair of stages, added up.
 - **Create by dates:** the latest date each stage's volume must exist for the deals to close inside the period, with a clear warning when that date is already in the past or falls before the period starts.
 - **Sources:** split the target across up to 4 sources, such as inbound, outbound and partner. Each source has its share of revenue, and its own conversion rates if you tick "Different rates for this source".
+- **Each source's own funnel:** sources already carry their own conversion rates, so the results show each one as a funnel of its own: its revenue, its deals, the rate it uses at every step, its rate from the first stage to a won deal, and the lead count that asks for. The page then says whether the sources add up to the plan, where rounding shows more, and what the same target would need at the main rates alone.
+- **Actuals so far against the plan:** choose how much of the period is done and type the count each stage has reached. The page shows planned by now against actual, what is still needed, the pace needed for the rest of the period, and which stage is furthest behind. You choose the month, so the page does not read the date for this. Leave it blank and nothing changes.
 - **Sensitivity:** a table of how the top of the funnel changes when each rate moves up or down by a number of points you set, and one sentence that names the step that matters most.
 - **What if:** a second scenario, such as a better close rate or a larger deal, side by side with the first, with the difference at every stage.
 - **Monthly weighting, for a seasonal business:** for a quarter or a year, give each month a weight. A table of month by stage shows the count each month carries. The weights are normalised, so 2, 3 and 5 mean the same as 20, 30 and 50. Leave them blank for an even split.
 - **Spend needed:** type what one lead costs you, overall or for each source, and see the spend the plan implies in total, for each month and for each source, and the cost that works out to for each deal. It is arithmetic from your own cost.
 - **A funnel chart and a table:** the chart is drawn by the page itself, and the same numbers are in a table under it and in the chart's text description.
 - **Says what is missing:** a blank rate or a rate of 0% never produces a wrong number. The stages that depend on it show "Not available" and the page says which rate to fill in.
-- **Copy summary as Markdown, Download CSV, Print, and Copy link to these inputs.**
+- **Copy summary as Markdown, Download CSV, Print, and Copy link to these inputs.** A link holds every number on the page or it is not copied: a value it cannot carry is named, and a value it has to round to 6 decimals is named too.
 - **Load an example and Clear:** try it with made-up numbers, then start again.
 - **Keyboard and screen reader friendly:** every field has a label, every table can be reached and scrolled from the keyboard, and it works on a phone 360 pixels wide.
 
@@ -50,6 +52,8 @@ Use any one currency and leave out the symbol. Every number the page opens with 
 - **Full cycle** = the days between every pair of stages, added up. A blank counts as 0 days.
 - **Create by** = the last day of the period, minus the days from that stage to the won deal. The last day of the period is the day before the same date 1, 3 or 12 months after the first day.
 - **Sources:** each source gets its share of the revenue target and is worked back on its own, with the main rates or its own. A stage's total is the sum across sources. Shares that add up to less than 100% leave the rest at the main rates, shown as "Unassigned". Shares that add up to more than 100% are reported and the split is left out.
+- **Each source's own funnel:** a source's revenue = the target x its share. Its deals = that revenue / the average deal size. Its rate from the first stage to a won deal = its rates multiplied together, and the first stage count for each deal = 1 / that rate. Its share of the first stage = its count / the total. The whole target is also worked back at the main rates alone, with no split, to show what the sources' own rates add or save.
+- **Actuals so far:** planned by now = a stage's exact count x the share of the period that is done. That share is the sum of the shares of the months done, by the monthly weights, or months done / months in the period with no weights. Ahead or behind = the count so far - the planned by now count as shown. Of plan to date = the count so far / the exact planned by now figure. Still needed = the stage's exact count - the count so far, and never below 0. Needed a month from here = still needed / the months left, and needed a week = still needed / the weeks left. Planned a month from here = what the plan left for those months / the months left. The stage furthest behind is the one with the lowest share of its plan to date.
 - **Sensitivity:** one step's rate is moved up and down by the number of points you set, in every source at once, and the top of the funnel is worked out again. A point is one percent of the stage before, so 20% up 5 points is 25%. A move that would take a rate to 0% or below, or over 100%, is shown as "Not possible". The step that matters most is the one where the same gain cuts the top of the funnel the most.
 - **What if:** the same math with the rates and the deal size you changed. A source with its own rates moves by the same number of points as the main rate did.
 - **By month:** a month's share = its weight / the sum of the weights. A month's count at a stage = the stage's exact count x that share. With no weights each month's share is 1 / the months in the period. A period of one month has nothing to weight.
@@ -65,6 +69,17 @@ Use any one currency and leave out the symbol. Every number the page opens with 
 - **A cost that is negative or not a number:** left out and reported. A source then uses the overall cost if there is one.
 - **A source with no cost and no overall cost:** the total cannot be worked out, so no spend is shown and the page names the source. It never fills the gap with a guess.
 
+### Odd actuals
+
+- **No month chosen and no counts:** nothing is shown and nothing else changes.
+- **Counts but no month chosen:** the page asks for the month. It does not guess from the date.
+- **A stage with no count:** it keeps its planned by now figure and is not compared.
+- **A count that is negative or not a number:** left out, and the page names the stage.
+- **A count of 0:** a real count. The stage is at 0% of its plan to date.
+- **Every month done:** the whole plan was due, there is no pace left to give, and the page says how far short the stage furthest behind ended.
+- **A period of one month:** the only choice is the whole month.
+- **The period is changed:** how much is done is cleared, and so are the monthly weights, because a month of the old period means nothing in the new one. The page says so. The counts are kept.
+
 ### Rounding
 
 Every figure is worked out at full precision. Nothing is rounded along the way.
@@ -74,13 +89,14 @@ Every figure is worked out at full precision. Nothing is rounded along the way.
 - Per month, per week and per rep figures are rounded up to one decimal.
 - A change, in the sensitivity and what-if tables, is one shown count minus the other shown count.
 - A month's count is rounded up on its own from its exact figure, so a column of the by month table can add up to a little more than its total.
+- Planned by now and still needed are rounded up on their own from their exact figures. The pace figures are rounded up to one decimal. Of plan to date uses the exact planned figure, so it can differ slightly from the count so far divided by the shown one.
 - Spend is never rounded up. It comes from the exact count, not the shown one, so it can be slightly less than the shown count times the cost. It is shown to two decimals. The months and the sources add up to the total.
 - A create by date uses whole days. Part of a day is rounded up, so the date is never late.
-- The CSV download has both the exact figure and the rounded up count for each stage. When there are weights or a spend, the months and the spend follow the stage rows as two more blocks.
+- The CSV download has both the exact figure and the rounded up count for each stage. When there are weights or a spend, the months and the spend follow the stage rows as two more blocks. A block for the sources follows when the target is split, and a block for the actuals when a month is chosen.
 
 ## The example
 
-"Load an example" fills in made-up numbers: a revenue target of 500,000 in one quarter, an average deal size of 18,000, 4 reps, five stages, monthly weights and a cost for each lead. The quarter is always the next calendar quarter, so the example does not go stale. The figures below are from a run on December 29, 2026, when that quarter starts on January 1, 2027.
+"Load an example" fills in made-up numbers: a revenue target of 500,000 in one quarter, an average deal size of 18,000, 4 reps, five stages, monthly weights and a cost for each lead. The quarter is always the next calendar quarter, so the example does not go stale. The figures below are from a run on December 30, 2026, when that quarter starts on January 1, 2027.
 
 500,000 / 18,000 = 27.7778, rounded up to 28 because part of a deal cannot be closed.
 
@@ -103,6 +119,21 @@ The target is split across three sources:
 | Partner | 20% | The main rates | 506 | 6 |
 
 Each source is rounded up on its own, so the three deal counts add up to 29 while the total is 28.
+
+Each source is also shown as a funnel of its own:
+
+| Source | Share | Revenue | Closed won | Rates | Lead to Closed won rate | Lead for each Closed won | Lead needed | Lead per week | Share of all Lead |
+|---|---|---|---|---|---|---|---|---|---|
+| Inbound | 50% | 250,000 | 14 | The main rates | 1.1% | 90.91 | 1,263 | 97.2 | 27.78% |
+| Outbound | 30% | 150,000 | 9 | Its own | 0.3% | 333.33 | 2,778 | 213.7 | 61.11% |
+| Partner | 20% | 100,000 | 6 | The main rates | 1.1% | 90.91 | 506 | 38.9 | 11.11% |
+| Total | 100% | 500,000 | 28 |  | 0.6111% | 163.64 | 4,546 | 349.7 | 100% |
+
+Under it the page says whether the sources add up to the plan:
+
+- The sources add up to the plan. At full precision their Lead counts sum to 4,545.4545, the figure the total of 4,546 is rounded up from.
+- Each source is rounded up on its own, so the shown source counts add up to more than the shown total at Lead (4,547 against 4,546), Qualified lead (721 against 720), Meeting (262 against 261), Opportunity (132 against 131) and Closed won (29 against 28). That is rounding, not extra volume.
+- At the main rates alone the whole target would need a Lead count of 2,526. With each source's own rates the plan needs 4,546, which is 2,020 more.
 
 The sensitivity table moves each rate by 5 points. The step that matters most is Lead to Qualified lead. Raising it by 5 points in every source, from 25% to 30%, cuts the Lead count needed from 4,546 to 3,325, which is 1,221 fewer.
 
@@ -127,6 +158,24 @@ The example's cost is 40 for each lead, and 60 for an outbound one. Like every n
 | Total |  | 4,546 | 237,373.74 |
 
 At the cost you typed, the plan implies a spend of 237,373.74 for the quarter. That is 8,545.45 for each deal: 237,373.74 / 27.7778 deals. In the what-if the spend is 190,946.5, which is 46,427.24 less than the base. That is 6,874.07 for each deal.
+
+### The example with actuals
+
+The example has no actuals, because its quarter has not started. To see them, load the example, choose "1 of 3 months" and type counts so far of 800, 150, 30, 20 and 4. Like every number in the example, those are made up.
+
+1 of 3 months is done. 20% of the period's volume was planned by now, by the monthly weights.
+
+| Stage | Planned by now | Actual so far | Ahead or behind | Of plan to date | Still needed | Needed a month from here | Needed a week from here | Planned a month from here |
+|---|---|---|---|---|---|---|---|---|
+| Lead | 910 | 800 | Behind by 110 | 88% | 3,746 | 1,872.8 | 432.2 | 1,818.2 |
+| Qualified lead | 144 | 150 | Ahead by 6 | 104.21% | 570 | 284.9 | 65.8 | 287.9 |
+| Meeting | 53 | 30 | Behind by 23 | 57.67% | 231 | 115.1 | 26.6 | 104.1 |
+| Opportunity | 27 | 20 | Behind by 7 | 76.89% | 111 | 55.1 | 12.7 | 52.1 |
+| Closed won | 6 | 4 | Behind by 2 | 72% | 24 | 11.9 | 2.8 | 11.2 |
+
+Furthest behind is Meeting: 30 so far against 53 planned by now, which is 57.67% of the plan to date and 23 short. To still reach 261 it needs 231 more, which is 115.1 a month for the 2 months left. The plan for those months was 104.1 a month.
+
+A link to those inputs ends in `&r=1:800/150/30/20/4`. A link with no actuals is the same text it was before actuals existed.
 
 ## Privacy
 
@@ -155,9 +204,16 @@ Details and how to check it yourself are in [SECURITY.md](SECURITY.md).
 - The cost is taken as the same for every lead, however many you need. In practice the next lead often costs more than the last one, so the spend may need to be larger than shown.
 - Spend covers the first stage only, at the cost you typed. It leaves out pay, tools, and anything spent further down the funnel.
 - The cost for each deal is the spend divided by the deals needed. It is not a full cost of winning a customer.
+- Actuals so far compare each stage with its own plan, on its own. Still needed takes no credit for a later stage being ahead, and it does not know how much of the volume already created is still on its way down the funnel.
+- Later stages lag the earlier ones. A stage near the bottom can be behind early in a period only because its volume has not had time to arrive, so read the stage furthest behind as a place to look, not as a verdict.
+- The plan to date splits every stage by the months done. It does not use the create by dates.
+- The pace needed is arithmetic from the counts you type. It is not a forecast of where the period will end.
+- The page does not read the date to work out how far through the period you are. You choose the month, and only whole months can be chosen.
+- A source's rate from the first stage to a won deal is its step rates multiplied together. It says nothing about how long that takes.
 - Per rep figures divide evenly. They do not know about ramp, territories or time off.
 - A stage or source name can be up to 40 characters.
-- A shared link carries every input, the revenue target and any cost included. Anyone who has the link can read them.
+- A shared link holds numbers of 0 or more with at most 15 digits before the point and 6 after. A number with more decimals is rounded to 6 in the link and the page says which. A value the link cannot hold stops the copy, and the page names the field.
+- A shared link carries every input, the revenue target, any cost and any count so far included. Anyone who has the link can read them.
 - Nothing is saved. Close or reload the page and the numbers are gone, unless you copied a link or downloaded the file.
 
 ## Security
@@ -172,15 +228,15 @@ Needs Node 20 or newer. No install step.
 node --test
 ```
 
-There are 536 tests. They run on Linux and Windows on every push.
+There are 702 tests. They run on Linux and Windows on every push.
 
 ## Files
 
 | File | What it is |
 |---|---|
 | `index.html` | The page |
-| `funnel.js` | The math: numbers, rounding, dates, the funnel, sources, sensitivity, the what-if, monthly weights, spend and the example. No DOM |
-| `share.js` | Packs the inputs into a link and reads them back, refusing anything malformed |
+| `funnel.js` | The math: numbers, rounding, dates, the funnel, sources and each one's own funnel, sensitivity, the what-if, monthly weights, spend, actuals so far and the example. No DOM |
+| `share.js` | Packs the inputs into a link and reads them back, refusing anything malformed, and says which fields a link cannot carry |
 | `report.js` | Builds the Markdown summary and the CSV rows, and escapes every typed name |
 | `csv.js` | Writes CSV text and makes formula cells safe |
 | `chart.js` | Draws the funnel as plain SVG bars |
@@ -211,6 +267,10 @@ This is one of a series of open source tools. Each one is free, has no signup, a
 | [GTM Systems Scorecard](https://seankhenry.com/tools/gtm-systems-scorecard) | Grade your go-to-market systems in about five minutes and get a ranked list of your own gaps. Runs in the browser. | [Source](https://github.com/shenrydev/GTM-Systems-Scorecard) |
 | [ICP Account Scorer](https://seankhenry.com/tools/icp-account-scorer) | Scores every account in a CSV from 0 to 100 against your ideal customer profile, with a tier and the reasons. Runs in the browser. | [Source](https://github.com/shenrydev/ICP-account-scorer) |
 | [Pipeline Coverage Calculator](https://seankhenry.com/tools/pipeline-coverage-calculator) | Whether you have enough pipeline to hit the number, and how much more you need if not. Runs in the browser. | [Source](https://github.com/shenrydev/pipeline-coverage-calculator) |
+| [Account Research Brief](https://seankhenry.com/tools/account-research-brief) | Paste what you already have about one account and get a one-page brief with fixed sections, every signal quoted from your own text. Runs in the browser. | [Source](https://github.com/shenrydev/account-research-brief) |
+| [Call Transcript to CRM Notes](https://seankhenry.com/tools/call-transcript-to-crm-notes) | Paste one sales call transcript and get CRM-ready notes with fixed sections, every next step quoted from the transcript. Runs in the browser. | [Source](https://github.com/shenrydev/call-transcript-to-crm-notes) |
+| [Sales Capacity Planner](https://seankhenry.com/tools/sales-capacity-planner) | How many reps you need, hired by when, to hit the number, from your own quota, ramp, attrition and hiring plan. Runs in the browser. | [Source](https://github.com/shenrydev/sales-capacity-planner) |
+| [CAC Payback and LTV Calculator](https://seankhenry.com/tools/cac-payback-ltv-calculator) | What a customer costs to win, how long it takes to earn that back, and what a customer is worth, with the definition shown. Runs in the browser. | [Source](https://github.com/shenrydev/cac-payback-ltv-calculator) |
 
 ## Contributing
 

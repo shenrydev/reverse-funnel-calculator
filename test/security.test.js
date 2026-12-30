@@ -1475,7 +1475,7 @@ test("the README lists the other tools in the series and leaves this one out", (
   const start = readme.indexOf("## More free GTM tools");
   const table = readme.slice(start, readme.indexOf("## Contributing"));
   const rows = table.split("\n").filter((line) => /^\| \[/.test(line));
-  assert.equal(rows.length, 12);
+  assert.equal(rows.length, 16);
   rows.forEach((row) => {
     assert.match(row, /^\| \[[^\]]+\]\(https:\/\/seankhenry\.com\/tools\/[a-z-]+\) \| [^|]+ \| \[Source\]\(https:\/\/github\.com\/shenrydev\/[A-Za-z-]+\) \|$/);
   });
@@ -1487,6 +1487,26 @@ test("the README lists the other tools in the series and leaves this one out", (
   assert.ok(table.includes("[Source](https://github.com/shenrydev/ICP-account-scorer)"));
   assert.ok(table.includes("| [Pipeline Coverage Calculator](https://seankhenry.com/tools/pipeline-coverage-calculator) |"));
   assert.ok(table.includes("[Source](https://github.com/shenrydev/pipeline-coverage-calculator)"));
+  // Every other tool in the series has a row, with its page and its source.
+  for (const [name, page, repo] of [
+    ["Speed-to-Lead Calculator", "speed-to-lead-calculator", "speed-to-lead-calculator"],
+    ["CRM Dedupe Auditor", "crm-dedupe-auditor", "crm-dedupe-auditor"],
+    ["Rev Share and Payout Calculator", "rev-share-payout-calculator", "rev-share-payout-calculator"],
+    ["Dedupe CLI", "dedupe-cli", "Dedupe-CLI"],
+    ["GTM Agent Skills", "gtm-agent-skills", "gtm-agent-skills"],
+    ["GTM MCP Server", "gtm-mcp-server", "GTMMCPserver"],
+    ["Awesome GTM Engineering", "awesome-gtm-engineering", "awesome-gtm-engineering"],
+    ["Agent Guardrail Starter", "agent-guardrail-starter", "agent-guardrail-starter"],
+    ["Account Research Brief", "account-research-brief", "account-research-brief"],
+    ["Call Transcript to CRM Notes", "call-transcript-to-crm-notes", "call-transcript-to-crm-notes"],
+    ["Sales Capacity Planner", "sales-capacity-planner", "sales-capacity-planner"],
+    ["CAC Payback and LTV Calculator", "cac-payback-ltv-calculator", "cac-payback-ltv-calculator"],
+  ]) {
+    const row = rows.find((line) => line.startsWith(`| [${name}](https://seankhenry.com/tools/${page}) |`));
+    assert.ok(row, name);
+    assert.ok(row.endsWith(`| [Source](https://github.com/shenrydev/${repo}) |`), name);
+  }
+  assert.ok(rows.some((line) => line.includes("(https://seankhenry.com/tools/revops-plugin)") && line.includes("(https://github.com/shenrydev/RevOpspluginforClaudeCode)")));
   // No tool is listed twice, and the series is not given a count that goes stale.
   const names = rows.map((row) => row.match(/^\| \[([^\]]+)\]/)[1]);
   assert.equal(new Set(names).size, names.length);
@@ -1533,6 +1553,51 @@ test("the README's example figures match a real run", () => {
   result.split.sources.forEach((source) => {
     assert.ok(readme.includes(`| ${source.name} | ${source.share}% | ${source.own ? "Its own" : "The main rates"} | ${F.formatCount(source.counts[0])} | ${F.formatCount(source.counts[4])} |`), source.name);
   });
+});
+
+test("the README's source funnel and its notes match a real run", () => {
+  const Report = require("../report.js");
+  const result = F.compute(F.example(TODAY), TODAY);
+  const made = Report.sourceTable(result, F);
+  assert.ok(readme.includes("| " + made.headers.join(" | ") + " |"));
+  made.rows.forEach((cells) => assert.ok(readme.includes("| " + cells.join(" | ") + " |"), cells.join(" | ")));
+  assert.equal(result.split.notes.length, 3);
+  result.split.notes.forEach((note) => assert.ok(readme.includes("- " + note), note));
+});
+
+test("the README's actuals figures match a real run", () => {
+  const Report = require("../report.js");
+  const Share = require("../share.js");
+  const state = Object.assign(F.example(TODAY), { actuals: { months: "1", counts: ["800", "150", "30", "20", "4"] } });
+  const result = F.compute(state, TODAY);
+  const made = Report.progressTable(result, F);
+  assert.ok(readme.includes("| " + made.headers.join(" | ") + " |"));
+  made.rows.forEach((cells) => assert.ok(readme.includes("| " + cells.join(" | ") + " |"), cells.join(" | ")));
+  assert.ok(readme.includes(result.progress.basis));
+  assert.ok(readme.includes(result.progress.sentence));
+  assert.ok(readme.includes("type counts so far of 800, 150, 30, 20 and 4"));
+  const link = Share.encode(F.normalize(state));
+  assert.ok(readme.includes("`" + link.slice(link.indexOf("&r=")) + "`"));
+});
+
+test("the README keeps the limits of the actuals and the link honest", () => {
+  const limits = readme.slice(readme.indexOf("## Limits"), readme.indexOf("## Security"));
+  assert.ok(limits.includes("Still needed takes no credit for a later stage being ahead"));
+  assert.ok(limits.includes("It is not a forecast of where the period will end."));
+  assert.ok(limits.includes("The page does not read the date to work out how far through the period you are."));
+  assert.ok(limits.includes("A value the link cannot hold stops the copy, and the page names the field."));
+  assert.doesNotMatch(readme, /on track to|will hit|will miss|is likely to/i);
+});
+
+test("the docs give the link's real limits", () => {
+  const Share = require("../share.js");
+  const security = read("SECURITY.md");
+  assert.equal(Share.MAX_LENGTH, 6500);
+  assert.ok(security.includes("no longer than 6,500 characters"));
+  assert.ok(security.includes("the thirteen known one-letter keys"));
+  assert.match(read("share.js"), /var REQUIRED = \[("\w", ){7}"\w"\];\s+var OPTIONAL = \[("\w", ){4}"\w"\];/);
+  assert.ok(readme.includes("at most 15 digits before the point and 6 after"));
+  assert.ok(security.includes("more than 15 digits before the point"));
 });
 
 test("the README's limits on stages and sources match the code", () => {
