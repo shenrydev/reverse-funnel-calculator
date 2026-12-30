@@ -19,6 +19,11 @@
   var SPEND_NOTE =
     "Spend is the exact count needed at the top of the funnel times the cost typed in. It is arithmetic from your own cost. It is not a budget, a quote or a forecast of what that volume will cost.";
 
+  var PROGRESS_NOTE =
+    "Each stage is compared with its own plan to date: its count for the whole period times the share of the period that is done. Still needed is the stage's whole count minus its count so far. It takes no credit for a later stage being ahead, and a later stage can be behind only because its volume has not had time to arrive. This is arithmetic from the counts typed in, not a forecast of where the period will end.";
+  var SOURCE_NOTE =
+    "Each source is worked back on its own from its share of the revenue target, with the main rates or its own. Each source's count is rounded up on its own, so a row can add up to one or two more than the total. The total is rounded up from the exact sum.";
+
   // Cuts text to a limit without splitting a character in two.
   function cut(text, limit) {
     if (text.length <= limit) return text;
@@ -107,6 +112,96 @@
     return { headers: ["Source", "Cost for each " + unit, unit + " needed", "Spend"], rows: rows };
   }
 
+  // Each source as a funnel of its own: one row for each source, then the
+  // total. The first cell of each row is a source name.
+  function sourceTable(result, format) {
+    var stages = result.stages;
+    var top = stages[0];
+    var last = stages[stages.length - 1];
+    var percent = function (value) {
+      return value === null || value === undefined ? "Not available" : format.formatNumber(value) + "%";
+    };
+    var rows = result.split.sources.map(function (source) {
+      return [
+        source.name,
+        format.formatNumber(source.share) + "%",
+        money(format, source.revenue),
+        format.formatCount(source.counts[stages.length - 1]),
+        source.own ? "Its own" : "The main rates",
+        source.overallRate === null ? "Not available" : format.formatNumber(source.overallRate, 4) + "%",
+        money(format, source.perDeal),
+        format.formatCount(source.counts[0]),
+        tenth(format, source.perWeek),
+        percent(source.topShare),
+      ];
+    });
+    var blended = top.exact === null || top.exact === 0 || result.dealsExact === null ? null : (result.dealsExact / top.exact) * 100;
+    rows.push([
+      "Total",
+      format.formatNumber(result.split.sources.reduce(function (sum, source) {
+        return sum + source.share;
+      }, 0)) + "%",
+      money(format, result.target),
+      format.formatCount(result.deals),
+      "",
+      blended === null ? "Not available" : format.formatNumber(blended, 4) + "%",
+      blended === null ? "Not available" : format.formatNumber(100 / blended),
+      format.formatCount(top.count),
+      tenth(format, top.perWeek),
+      top.count === null ? "Not available" : "100%",
+    ]);
+    return {
+      headers: [
+        "Source", "Share", "Revenue", last.name, "Rates", top.name + " to " + last.name + " rate", top.name + " for each " + last.name,
+        top.name + " needed", top.name + " per week", "Share of all " + top.name,
+      ],
+      rows: rows,
+    };
+  }
+
+  // The rate each source uses at each step, next to the main rates.
+  function sourceRatesTable(result, format) {
+    var stages = result.stages;
+    var rows = [];
+    for (var step = 0; step < stages.length - 1; step++) {
+      rows.push([stages[step].name + " to " + stages[step + 1].name].concat(result.split.sources.map(function (source) {
+        return format.formatRate(source.rates[step]);
+      })).concat([format.formatRate(stages[step].rate)]));
+    }
+    return {
+      headers: ["Step"].concat(result.split.sources.map(function (source) {
+        return source.name;
+      })).concat(["Main rates"]),
+      rows: rows,
+    };
+  }
+
+  function plain(format, value) {
+    return value === null || value === undefined ? "Not set" : format.formatNumber(value);
+  }
+
+  // Actuals so far against the plan: one row for each stage. The pace
+  // columns are left out once the whole period is done.
+  function progressTable(result, format) {
+    var progress = result.progress;
+    var rest = progress.monthsLeft > 0;
+    var headers = ["Stage", "Planned by now", "Actual so far", "Ahead or behind", "Of plan to date", "Still needed"];
+    if (rest) headers.push("Needed a month from here", "Needed a week from here", "Planned a month from here");
+    var rows = progress.rows.map(function (item) {
+      var cells = [
+        item.name,
+        format.formatCount(item.planned),
+        plain(format, item.actual),
+        item.status === "" ? "" : item.status === "On plan" ? "On plan" : item.status + " by " + format.formatNumber(Math.abs(item.gap)),
+        item.percent === null ? "" : format.formatNumber(item.percent) + "%",
+        item.actual === null ? "" : format.formatCount(item.remaining),
+      ];
+      if (rest) cells.push(item.actual === null ? "" : tenth(format, item.pacePerMonth), item.actual === null ? "" : tenth(format, item.pacePerWeek), tenth(format, item.planPerMonth));
+      return cells;
+    });
+    return { headers: headers, rows: rows };
+  }
+
   function row(cells) {
     return "| " + cells.join(" | ") + " |";
   }
@@ -115,6 +210,17 @@
     return [row(headers), row(headers.map(function () {
       return "---";
     }))].concat(rows.map(row));
+  }
+
+  // A table whose every cell may hold a typed name.
+  function escapedTable(made) {
+    return table(made.headers.map(function (header) {
+      return esc(header);
+    }), made.rows.map(function (cells) {
+      return cells.map(function (cell) {
+        return esc(cell);
+      });
+    }));
   }
 
   // The Markdown summary.
@@ -177,6 +283,29 @@
           return format.formatCount(source.counts[index]);
         })).concat([format.formatCount(stage.count)]);
       })));
+    }
+
+    if (result.split.active) {
+      lines.push("", "### Each source's own funnel", "");
+      lines = lines.concat(escapedTable(sourceTable(result, format)));
+      lines.push("", "The rate each source uses at each step:", "");
+      lines = lines.concat(escapedTable(sourceRatesTable(result, format)));
+      lines.push("");
+      result.split.notes.forEach(function (note) {
+        lines.push("- " + esc(note));
+      });
+      lines.push("", SOURCE_NOTE);
+    }
+
+    if (result.progress.active) {
+      lines.push("", "### Actuals so far against the plan", "");
+      if (!result.progress.compared) lines.push(esc(result.progress.note));
+      else {
+        lines.push(esc(result.progress.basis), "");
+        lines.push(esc(result.progress.sentence || result.progress.note), "");
+        lines = lines.concat(escapedTable(progressTable(result, format)));
+        lines.push("", PROGRESS_NOTE);
+      }
     }
 
     if (result.monthly.show) {
@@ -320,6 +449,35 @@
       rows.push(["Implied cost for each deal", "", "", "", result.spend.perDeal]);
       if (result.spend.whatIf) rows.push(["What if total", "", "", "", result.spend.whatIf.total]);
     }
+    // Two more optional blocks: each source as a funnel of its own, and the
+    // actuals so far against the plan.
+    if (result.split.active) {
+      var names = result.stages.map(function (stage) {
+        return stage.name;
+      });
+      var sourceHeaders = ["Source", "Share of target %", "Revenue", names[names.length - 1] + " needed (exact)"];
+      for (var step = 0; step < names.length - 1; step++) sourceHeaders.push(names[step] + " to " + names[step + 1] + " rate %");
+      sourceHeaders.push(names[0] + " to " + names[names.length - 1] + " rate %", names[0] + " for each " + names[names.length - 1], names[0] + " needed (exact)", "Share of all " + names[0] + " %");
+      rows.push([], sourceHeaders);
+      result.split.sources.forEach(function (source) {
+        rows.push([source.name, source.share, blank(source.revenue), blank(source.dealsExact)].concat(source.rates.map(blank)).concat([
+          blank(source.overallRate), blank(source.perDeal), blank(source.exact[0]), blank(source.topShare),
+        ]));
+      });
+    }
+    if (result.progress.compared) {
+      var left = result.progress.monthsLeft;
+      rows.push([], [
+        "Actuals so far", "Months done", "Months left", "Planned by now (exact)", "Planned by now (rounded up)", "Actual so far", "Ahead or behind",
+        "Of plan to date %", "Still needed (exact)", "Needed a month from here", "Needed a week from here", "Planned a month from here",
+      ]);
+      result.progress.rows.forEach(function (item) {
+        rows.push([
+          item.name, result.progress.monthsDone, left, blank(item.plannedExact), blank(item.planned), blank(item.actual), blank(item.gap),
+          blank(item.percent), blank(item.remainingExact), blank(item.pacePerMonth), blank(item.pacePerWeek), blank(item.planPerMonth),
+        ]);
+      });
+    }
     // Every row is as wide as the widest, so the file is a clean grid.
     var width = rows.reduce(function (most, cells) {
       return Math.max(most, cells.length);
@@ -337,6 +495,11 @@
     CSV_HEADERS: CSV_HEADERS,
     MONTH_NOTE: MONTH_NOTE,
     SPEND_NOTE: SPEND_NOTE,
+    PROGRESS_NOTE: PROGRESS_NOTE,
+    SOURCE_NOTE: SOURCE_NOTE,
+    sourceTable: sourceTable,
+    sourceRatesTable: sourceRatesTable,
+    progressTable: progressTable,
     monthTable: monthTable,
     spendTable: spendTable,
     escapeMarkdown: escapeMarkdown,

@@ -127,7 +127,7 @@ test("the example's what-if table, and the summary ends with the rounding rule",
 
 test("the example's sections come in a fixed order", () => {
   const titles = exampleText().split("\n").filter((line) => line.startsWith("### "));
-  assert.deepEqual(titles, ["### Warnings", "### Needed at each stage", "### Create by dates", "### By source", "### By month", "### Spend needed", "### Sensitivity", "### What if"]);
+  assert.deepEqual(titles, ["### Warnings", "### Needed at each stage", "### Create by dates", "### By source", "### Each source's own funnel", "### By month", "### Spend needed", "### Sensitivity", "### What if"]);
 });
 
 test("every table row in the example has the same number of cells as its header", () => {
@@ -306,7 +306,7 @@ test("with no weights and no cost the summary has neither section, as before", (
   const text = summary(state);
   assert.doesNotMatch(text, /### By month|### Spend needed|Spend|weight/);
   const titles = text.split("\n").filter((line) => line.startsWith("### "));
-  assert.deepEqual(titles, ["### Warnings", "### Needed at each stage", "### Create by dates", "### By source", "### Sensitivity", "### What if"]);
+  assert.deepEqual(titles, ["### Warnings", "### Needed at each stage", "### Create by dates", "### By source", "### Each source's own funnel", "### Sensitivity", "### What if"]);
 });
 
 test("weights without a cost give the by month table with no spend column", () => {
@@ -399,4 +399,167 @@ test("the month and spend tables give the page and the summary the same cells", 
   assert.deepEqual(bySource.rows[3], ["Total", "", "4,546", "237,373.74"]);
   const text = exampleText();
   byMonth.rows.concat(bySource.rows).forEach((cells) => assert.ok(text.includes("| " + cells.join(" | ") + " |"), cells.join()));
+});
+
+// Each source's own funnel, and the actuals so far.
+
+const SO_FAR = { months: "1", counts: ["800", "150", "30", "20", "4"] };
+const withActuals = (actuals, changes) => Object.assign(F.example(TODAY), { actuals: actuals || SO_FAR }, changes || {});
+
+test("the example's summary shows each source as a funnel of its own, with the rates it uses", () => {
+  const part = section(exampleText(), "Each source's own funnel");
+  assert.equal(part, [
+    "### Each source's own funnel",
+    "",
+    "| Source | Share | Revenue | Closed won | Rates | Lead to Closed won rate | Lead for each Closed won | Lead needed | Lead per week | Share of all Lead |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    "| Inbound | 50% | 250,000 | 14 | The main rates | 1.1% | 90.91 | 1,263 | 97.2 | 27.78% |",
+    "| Outbound | 30% | 150,000 | 9 | Its own | 0.3% | 333.33 | 2,778 | 213.7 | 61.11% |",
+    "| Partner | 20% | 100,000 | 6 | The main rates | 1.1% | 90.91 | 506 | 38.9 | 11.11% |",
+    "| Total | 100% | 500,000 | 28 |  | 0.6111% | 163.64 | 4,546 | 349.7 | 100% |",
+    "",
+    "The rate each source uses at each step:",
+    "",
+    "| Step | Inbound | Outbound | Partner | Main rates |",
+    "| --- | --- | --- | --- | --- |",
+    "| Lead to Qualified lead | 25% | 10% | 25% | 25% |",
+    "| Qualified lead to Meeting | 40% | 30% | 40% | 40% |",
+    "| Meeting to Opportunity | 50% | 50% | 50% | 50% |",
+    "| Opportunity to Closed won | 22% | 20% | 22% | 22% |",
+    "",
+    "- The sources add up to the plan. At full precision their Lead counts sum to 4,545.4545, the figure the total of 4,546 is rounded up from.",
+    "- Each source is rounded up on its own, so the shown source counts add up to more than the shown total at Lead (4,547 against 4,546), Qualified lead (721 against 720), Meeting (262 against 261), Opportunity (132 against 131) and Closed won (29 against 28). That is rounding, not extra volume.",
+    "- At the main rates alone the whole target would need a Lead count of 2,526. With each source's own rates the plan needs 4,546, which is 2,020 more.",
+    "",
+    Report.SOURCE_NOTE,
+    "",
+  ].join("\n"));
+});
+
+test("the total row of the source table is the plan itself", () => {
+  const result = F.compute(F.example(TODAY), TODAY);
+  const made = Report.sourceTable(result, F);
+  const total = made.rows[made.rows.length - 1];
+  assert.equal(total[3], F.formatCount(result.deals));
+  assert.equal(total[7], F.formatCount(result.top.count));
+  assert.equal(total[8], F.formatNumber(result.top.perWeek, 1));
+  made.rows.forEach((cells) => assert.equal(cells.length, made.headers.length));
+  const rates = Report.sourceRatesTable(result, F);
+  rates.rows.forEach((cells) => assert.equal(cells.length, rates.headers.length));
+  assert.equal(rates.rows.length, result.stages.length - 1);
+});
+
+test("with no sources the summary has no source funnel, and with shares over 100% neither", () => {
+  const none = F.example(TODAY);
+  none.sources = [];
+  assert.doesNotMatch(summary(none), /Each source's own funnel|The rate each source uses|add up to the plan/);
+  const over = F.example(TODAY);
+  over.sources[0].share = "90";
+  assert.doesNotMatch(summary(over), /Each source's own funnel|The rate each source uses/);
+});
+
+test("a source with a missing rate shows what is not available, never a wrong figure", () => {
+  const state = F.example(TODAY);
+  state.sources[1].rates[1] = "";
+  const part = section(summary(state), "Each source's own funnel");
+  assert.ok(part.includes("| Outbound | 30% | 150,000 | 9 | Its own | Not available | Not available | Not available | Not available | Not available |"));
+  assert.ok(part.includes("| Total | 100% | 500,000 | 28 |  | Not available | Not available | Not available | Not available | Not available |"));
+  assert.ok(part.includes("| Qualified lead to Meeting | 40% | Not set | 40% | 40% |"));
+  assert.ok(part.includes("- The sources cannot be added up at Lead until the rates named above are filled in."));
+  assert.doesNotMatch(part, /NaN|null|undefined|Infinity/);
+});
+
+test("the example with actuals: the basis, the stage furthest behind and one row for each stage", () => {
+  const part = section(summary(withActuals()), "Actuals so far against the plan");
+  assert.equal(part, [
+    "### Actuals so far against the plan",
+    "",
+    "1 of 3 months is done. 20% of the period's volume was planned by now, by the monthly weights.",
+    "",
+    "Furthest behind is Meeting: 30 so far against 53 planned by now, which is 57.67% of the plan to date and 23 short. To still reach 261 it needs 231 more, which is 115.1 a month for the 2 months left. The plan for those months was 104.1 a month.",
+    "",
+    "| Stage | Planned by now | Actual so far | Ahead or behind | Of plan to date | Still needed | Needed a month from here | Needed a week from here | Planned a month from here |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    "| Lead | 910 | 800 | Behind by 110 | 88% | 3,746 | 1,872.8 | 432.2 | 1,818.2 |",
+    "| Qualified lead | 144 | 150 | Ahead by 6 | 104.21% | 570 | 284.9 | 65.8 | 287.9 |",
+    "| Meeting | 53 | 30 | Behind by 23 | 57.67% | 231 | 115.1 | 26.6 | 104.1 |",
+    "| Opportunity | 27 | 20 | Behind by 7 | 76.89% | 111 | 55.1 | 12.7 | 52.1 |",
+    "| Closed won | 6 | 4 | Behind by 2 | 72% | 24 | 11.9 | 2.8 | 11.2 |",
+    "",
+    Report.PROGRESS_NOTE,
+    "",
+  ].join("\n"));
+});
+
+test("with no actuals the summary is word for word what it was", () => {
+  assert.doesNotMatch(exampleText(), /Actuals so far|Planned by now|Furthest behind/);
+  const blank = withActuals({ months: "", counts: ["", "", "", "", ""] });
+  assert.equal(summary(blank), exampleText());
+});
+
+test("a stage with no count has blank cells, and the pace columns go when the period is done", () => {
+  const some = section(summary(withActuals({ months: "2", counts: ["", "150", "", "", "0"] })), "Actuals so far against the plan");
+  assert.ok(some.includes("| Lead | 2,273 | Not set |  |  |  |  |  | 2,272.8 |"));
+  assert.ok(some.includes("| Closed won | 14 | 0 | Behind by 14 | 0% | 28 | 27.8 | 6.5 | 13.9 |"));
+  const over = section(summary(withActuals({ months: "3", counts: SO_FAR.counts })), "Actuals so far against the plan");
+  assert.ok(over.includes("| Stage | Planned by now | Actual so far | Ahead or behind | Of plan to date | Still needed |\n"));
+  assert.ok(over.includes("| Lead | 4,546 | 800 | Behind by 3,746 | 17.6% | 3,746 |\n"));
+  assert.ok(over.includes("3 of 3 months are done, so the whole plan was due by now."));
+  const onPlan = section(summary(withActuals({ months: "1", counts: ["910", "", "", "", ""] })), "Actuals so far against the plan");
+  assert.ok(onPlan.includes("| Lead | 910 | 910 | On plan | 100.1% | 3,636 |"));
+  assert.ok(onPlan.includes("No stage with a count so far is behind its plan to date."));
+});
+
+test("counts with no months done give the section one line that says what to choose", () => {
+  const part = section(summary(withActuals({ months: "", counts: SO_FAR.counts })), "Actuals so far against the plan");
+  assert.equal(part.trim(), "### Actuals so far against the plan\n\nChoose how much of the period is done to compare the counts so far with the plan.");
+});
+
+test("every table row with sources and actuals has the same number of cells as its header", () => {
+  for (const state of [withActuals(), withActuals({ months: "3", counts: SO_FAR.counts }), withActuals(SO_FAR, { period: "month" }), withActuals(SO_FAR, { sources: [] })]) {
+    let width = 0;
+    summary(F.normalize(state)).split("\n").forEach((line) => {
+      if (!line.startsWith("| ")) {
+        width = 0;
+        return;
+      }
+      const cells = line.replace(/\\\|/g, "").split("|").length;
+      if (width === 0) width = cells;
+      assert.equal(cells, width, line);
+    });
+  }
+});
+
+for (const [name, escaped] of [
+  ["<script>alert(1)</script>", "&lt;script&gt;alert(1)&lt;/script&gt;"],
+  ["a | b", "a \\| b"],
+  ["[x](http://bad.example)", "\\[x\\](http\\://bad.example)"],
+  ["jo@corp.example", "jo\\@corp.example"],
+  ["**bold**", "\\*\\*bold\\*\\*"],
+]) {
+  test(`a name of ${JSON.stringify(name.slice(0, 12))} is escaped in the source funnel and the actuals`, () => {
+    const state = withActuals();
+    state.stages[0].name = name;
+    state.stages[2].name = name + "2";
+    state.stages[4].name = name;
+    state.sources[1].name = name;
+    const text = summary(state);
+    const sources = section(text, "Each source's own funnel");
+    assert.ok(sources.includes("| Source | Share | Revenue | " + escaped + " | Rates | " + escaped + " to " + escaped + " rate | " + escaped + " for each " + escaped + " | "), "header");
+    assert.ok(sources.includes("| " + escaped + " | 30% | 150,000 | 9 | Its own |"), "source row");
+    assert.ok(sources.includes("| Step | Inbound | " + escaped + " | Partner | Main rates |"), "rates header");
+    assert.ok(sources.includes("their " + escaped + " counts sum to"), "note");
+    const actuals = section(text, "Actuals so far against the plan");
+    assert.ok(actuals.includes("| " + escaped + " | 910 | 800 | Behind by 110 |"), "actuals row");
+    assert.ok(actuals.includes("Furthest behind is " + escaped + "2: 30 so far"), "sentence");
+    assert.doesNotMatch(text, /<|>/);
+    assert.doesNotMatch(text, /(^|[^\\])@/);
+    assert.doesNotMatch(text.replace(/\\\[/g, "").replace(/\\\]/g, ""), /\[x\]\(/);
+  });
+}
+
+test("the notes under the two new sections say plainly what they are not", () => {
+  assert.match(Report.PROGRESS_NOTE, /It takes no credit for a later stage being ahead/);
+  assert.match(Report.PROGRESS_NOTE, /This is arithmetic from the counts typed in, not a forecast of where the period will end\.$/);
+  assert.match(Report.SOURCE_NOTE, /Each source's count is rounded up on its own/);
 });
