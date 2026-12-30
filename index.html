@@ -106,7 +106,8 @@
             <p class="help">
               Up to four sources, such as inbound, outbound and partner. Give each one its share of
               the revenue target. Tick "Different rates for this source" to give it its own
-              conversion rates. A source without the tick uses the rates above.
+              conversion rates. A source without the tick uses the rates above. The results then
+              show each source as a funnel of its own, and whether the sources add up to the plan.
             </p>
             <div id="sources"></div>
             <div class="actions">
@@ -149,6 +150,20 @@
               <label for="cost" id="cost-label">Cost for each one at the top of the funnel</label>
               <input id="cost" type="number" inputmode="decimal" min="0" step="any" autocomplete="off" />
             </div>
+          </details>
+          <details id="actuals-details">
+            <summary>Actuals so far: how the period is going</summary>
+            <p class="help" id="actuals-help">
+              Optional. Choose how much of the period is done, and type the count each stage has
+              reached so far. The page compares each count with the plan to date and works out the
+              pace needed for the rest of the period. You choose the month: the page does not read
+              the date for this. Leave it all blank to skip it.
+            </p>
+            <div class="field">
+              <label for="done">How much of the period is done</label>
+              <select id="done"></select>
+            </div>
+            <div id="actuals" class="pair"></div>
           </details>
           <div class="field field-points">
             <label for="points">Sensitivity: move each rate up and down by this many points</label>
@@ -241,6 +256,41 @@
           <p class="help">
             Each source's count is rounded up on its own, so a row can add up to one or two more
             than the total. The total is rounded up from the exact sum.
+          </p>
+          <h4 id="source-funnel-title">Each source's own funnel</h4>
+          <div class="table-wrap" tabindex="0" role="region" aria-labelledby="source-funnel-title">
+            <table id="source-funnel-table">
+              <thead id="source-funnel-head"></thead>
+              <tbody id="source-funnel-rows"></tbody>
+            </table>
+          </div>
+          <h4 id="source-rates-title">The rate each source uses</h4>
+          <div class="table-wrap" tabindex="0" role="region" aria-labelledby="source-rates-title">
+            <table id="source-rates-table">
+              <thead id="source-rates-head"></thead>
+              <tbody id="source-rates-rows"></tbody>
+            </table>
+          </div>
+          <h4 id="reconcile-title">Do the sources add up to the plan</h4>
+          <ul id="reconcile" class="notes" aria-labelledby="reconcile-title"></ul>
+        </div>
+
+        <div id="progress-block" hidden>
+          <h3 id="progress-title">Actuals so far against the plan</h3>
+          <p class="body" id="progress-basis"></p>
+          <p class="body" id="progress-sentence"></p>
+          <div id="progress-wrap" class="table-wrap" tabindex="0" role="region" aria-labelledby="progress-title">
+            <table id="progress-table">
+              <thead id="progress-head"></thead>
+              <tbody id="progress-rows"></tbody>
+            </table>
+          </div>
+          <p class="help" id="progress-help">
+            Each stage is compared with its own plan to date: its count for the whole period times
+            the share of the period that is done. Still needed is the stage's whole count minus its
+            count so far. It takes no credit for a later stage being ahead, and a later stage can
+            be behind only because its volume has not had time to arrive. This is arithmetic from
+            the counts typed in, not a forecast of where the period will end.
           </p>
         </div>
 
@@ -338,6 +388,18 @@
             sources. Shares that add up to less than 100% leave the rest at the main rates.
           </li>
           <li>
+            <strong>Each source's own funnel</strong>: a source's revenue is the target x its
+            share, its deals are that revenue / the average deal size, and its rate from the first
+            stage to the won deal is its rates multiplied together. The page also works the whole
+            target back at the main rates alone, so you can see what the sources' own rates add.
+          </li>
+          <li>
+            <strong>Actuals so far</strong>: planned by now = a stage's exact count x the share of
+            the period that is done, by the monthly weights, or evenly with no weights. Still
+            needed = the stage's count - its count so far. Needed a month from here = still needed
+            / the months left.
+          </li>
+          <li>
             <strong>Sensitivity</strong>: one step's rate is moved up and down by the number of
             points you set, in every source at once, and the top of the funnel is worked out again.
             The step that matters most is the one where the same gain cuts the top of the funnel
@@ -373,6 +435,7 @@
           <li>Create by dates count calendar days, not working days, and take no account of holidays.</li>
           <li>Monthly weights split the volume. They do not move the create by dates, and they are your own guess at the season, not a pattern the page found.</li>
           <li>Spend covers only the cost you type for the top of the funnel, taken as the same for every unit. It leaves out pay, tools and every other cost, and it is not a budget.</li>
+          <li>Actuals so far compare each stage with its own plan. Later stages lag the earlier ones, so being behind at the bottom early in a period is not always a problem, and the pace needed is not a forecast.</li>
           <li>Nothing is saved. Close or reload the page and the numbers are gone, unless you copied a link or downloaded a file.</li>
         </ul>
       </section>

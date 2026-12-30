@@ -366,14 +366,14 @@ test("text that carries a typed name wraps, so one long word cannot push a narro
   assert.match(css, /\.notes li \{[^}]*overflow-wrap: anywhere;/);
   // Every paragraph a script fills with a name is inside the results.
   const results = html.slice(html.indexOf('<section id="results"'), html.indexOf('<section id="how"'));
-  ["top-line", "sens-sentence", "whatif-changes", "whatif-sentence", "spend-sentence", "spend-whatif", "month-note"].forEach((id) => {
+  ["top-line", "sens-sentence", "whatif-changes", "whatif-sentence", "spend-sentence", "spend-whatif", "month-note", "progress-basis", "progress-sentence"].forEach((id) => {
     assert.match(results, new RegExp(`<p class="body" id="${id}">`), id);
   });
 });
 
 test("every control on the page has a label, and every button has words on it", () => {
   const ids = [...html.matchAll(/<(?:input|select|textarea|progress)\b[^>]*\sid="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(ids, ["target", "deal", "period", "start", "reps", "whatif-deal", "cost", "points", "copy-text"]);
+  assert.deepEqual(ids, ["target", "deal", "period", "start", "reps", "whatif-deal", "cost", "done", "points", "copy-text"]);
   ids.forEach((id) => assert.match(html, new RegExp(`<label for="${id}"`), `${id} has no label`));
   const buttons = [...html.matchAll(/<button\b[^>]*>([^<]*)<\/button>/g)];
   assert.equal(buttons.length, 8);
@@ -385,13 +385,13 @@ test("every control on the page has a label, and every button has words on it", 
 
 test("every table that can scroll sideways can be reached and scrolled from the keyboard", () => {
   const wraps = [...html.matchAll(/<div\b([^>]*class="table-wrap"[^>]*)>/g)].map((m) => m[1]);
-  assert.equal(wraps.length, 7);
+  assert.equal(wraps.length, 10);
   wraps.forEach((attrs) => {
     assert.match(attrs, /tabindex="0"/);
     assert.match(attrs, /role="region"/);
     assert.match(attrs, /aria-labelledby="[a-z-]+"/);
   });
-  assert.equal(html.match(/<table\b/g).length, 7);
+  assert.equal(html.match(/<table\b/g).length, 10);
   assert.match(html, /<div id="chart" class="funnel-chart" role="img"><\/div>/);
 });
 
@@ -830,6 +830,11 @@ for (const [name, fragment] of [
   ["weights on a one month period", "#v=1&t=7&p=month&d=&a=1&n=&k=5&s=A:50:,B::&m=1/1/1"],
   ["a cost that is a script", "#v=1&t=7&p=quarter&d=&a=1&n=&k=5&s=A:50:,B::&x=<script>alert(1)</script>:"],
   ["a cost for a source that is not there", "#v=1&t=7&p=quarter&d=&a=1&n=&k=5&s=A:50:,B::&x=5:6/7"],
+  ["a count so far that is markup", "#v=1&t=7&p=quarter&d=&a=1&n=&k=5&s=A:50:,B::&r=1:<img src=x onerror=alert(1)>/1"],
+  ["a count so far that is negative", "#v=1&t=7&p=quarter&d=&a=1&n=&k=5&s=A:50:,B::&r=1:-1/1"],
+  ["a month done that the period does not have", "#v=1&t=7&p=quarter&d=&a=1&n=&k=5&s=A:50:,B::&r=4:1/1"],
+  ["a month done that is a script", "#v=1&t=7&p=quarter&d=&a=1&n=&k=5&s=A:50:,B::&r=<script>alert(1)</script>:1/1"],
+  ["a count so far for a stage that is not there", "#v=1&t=7&p=quarter&d=&a=1&n=&k=5&s=A:50:,B::&r=1:1/1/1"],
 ]) {
   test(`a link with ${name} changes nothing on the page`, () => {
     const page = openPage(fragment);
@@ -877,7 +882,7 @@ test("hostile stage and source names only ever land as plain text, escaped in Ma
   page.click("save-csv");
   assert.deepEqual(page.downloads.map((file) => file.name), ["reverse-funnel-stages.csv"]);
   const lines = page.downloads[0].text.split("\r\n");
-  assert.equal(lines.length, 19);
+  assert.equal(lines.length, 24);
   assert.ok(lines[0].startsWith("\ufeffStage,Rate to next stage %,"));
   assert.ok(lines[1].startsWith('"\'=HYPERLINK(""http://bad.example"")<b>x</b>",25,5,'), lines[1].slice(0, 60));
 });
@@ -985,9 +990,10 @@ test("a link made before weights and costs existed opens as it always did, with 
   // Copying the link again gives the old link back, with nothing added.
   page.click("copy-link");
   assert.deepEqual(page.copied, [PAGE + OLD_EXAMPLE_LINK]);
-  // Its download is the stage rows alone.
+  // Its download is the stage rows and the block for the sources it has.
   page.click("save-csv");
-  assert.equal(page.downloads[0].text.split("\r\n").length, 6);
+  assert.equal(page.downloads[0].text.split("\r\n").length, 11);
+  assert.doesNotMatch(page.downloads[0].text, /Month,|Spend|Actuals so far/);
 });
 
 test("changing the period rebuilds the weight fields: twelve for a year, none for a month", () => {
@@ -1151,6 +1157,307 @@ test("the page says the spend is arithmetic from the cost typed in, in the same 
   const results = html.slice(html.indexOf('<section id="results"'), html.indexOf('<section id="how"'));
   assert.ok(results.includes('id="month-block"') && results.includes('id="spend-block"'));
   assert.doesNotMatch(results.slice(results.indexOf('id="month-block"'), results.indexOf('id="sens-title"')), /no-print/);
+});
+
+// Each source's own funnel, and the actuals so far, on the page.
+
+const ACTUALS_LINK = EXAMPLE_LINK + "&r=1:800/150/30/20/4";
+const typeActuals = (page) => {
+  page.type("done", "1");
+  ["800", "150", "30", "20", "4"].forEach((count, index) => page.type("actual-" + index, count));
+};
+const options = (page) => page.get("done").children.map((option) => option.value + "=" + option.textContent);
+
+test("a fresh page has a count so far field for each stage, a choice of months, and no actuals block", () => {
+  const page = openPage();
+  assert.equal(page.get("actuals").children.length, 5);
+  assert.deepEqual([0, 4].map((index) => page.text("actual-label-" + index)), ["Lead count so far (optional)", "Closed won count so far (optional)"]);
+  assert.deepEqual([0, 1, 2, 3, 4].map((index) => page.get("actual-" + index).value), ["", "", "", "", ""]);
+  assert.equal(page.get("done").value, "");
+  assert.equal(page.get("progress-block").hidden, true);
+  assert.equal(page.get("split-block").hidden, true);
+  assert.deepEqual(page.rows("reconcile"), []);
+  // The opening period starts on Jan 1, 2027, so the choices name the months.
+  assert.deepEqual(options(page), ["=Not set", "1=1 of 3 months, to the end of Jan 2027", "2=2 of 3 months, to the end of Feb 2027", "3=3 of 3 months, to the end of Mar 2027"]);
+});
+
+test("the example shows each source as a funnel of its own, the rates it uses, and whether the sources add up", () => {
+  const page = openPage();
+  page.click("load-example");
+  assert.deepEqual(page.rows("source-funnel-head")[0], [
+    "Source", "Share", "Revenue", "Closed won", "Rates", "Lead to Closed won rate", "Lead for each Closed won", "Lead needed", "Lead per week", "Share of all Lead",
+  ]);
+  assert.deepEqual(page.rows("source-funnel-rows"), [
+    ["Inbound", "50%", "250,000", "14", "The main rates", "1.1%", "90.91", "1,263", "97.2", "27.78%"],
+    ["Outbound", "30%", "150,000", "9", "Its own", "0.3%", "333.33", "2,778", "213.7", "61.11%"],
+    ["Partner", "20%", "100,000", "6", "The main rates", "1.1%", "90.91", "506", "38.9", "11.11%"],
+    ["Total", "100%", "500,000", "28", "", "0.6111%", "163.64", "4,546", "349.7", "100%"],
+  ]);
+  assert.equal(page.get("source-funnel-rows").children[3].className, "total");
+  assert.deepEqual(page.rows("source-rates-head")[0], ["Step", "Inbound", "Outbound", "Partner", "Main rates"]);
+  assert.deepEqual(page.rows("source-rates-rows")[0], ["Lead to Qualified lead", "25%", "10%", "25%", "25%"]);
+  assert.deepEqual(page.rows("source-rates-rows")[3], ["Opportunity to Closed won", "22%", "20%", "22%", "22%"]);
+  const notes = page.get("reconcile").children.map((item) => item.textContent);
+  assert.deepEqual(notes, F.compute(F.example(TODAY), TODAY).split.notes);
+  assert.equal(notes.length, 3);
+  assert.equal(notes[2], "At the main rates alone the whole target would need a Lead count of 2,526. With each source's own rates the plan needs 4,546, which is 2,020 more.");
+  // The table that was there before is unchanged.
+  assert.deepEqual(page.rows("split-rows")[0], ["Lead", "1,263", "2,778", "506", "4,546"]);
+  // Taking the sources away takes the block away, notes and all.
+  [2, 1, 0].forEach((index) => page.get("sources").children[index].children.slice(-1)[0].click());
+  assert.equal(page.get("split-block").hidden, true);
+  assert.deepEqual(page.rows("reconcile"), []);
+});
+
+test("unticking a source's own rates changes its funnel and the notes at once", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.tick("source-own-1", false);
+  assert.deepEqual(page.rows("source-funnel-rows")[1].slice(0, 8), ["Outbound", "30%", "150,000", "9", "The main rates", "1.1%", "90.91", "758"]);
+  const notes = page.get("reconcile").children.map((item) => item.textContent);
+  assert.equal(notes[notes.length - 1], "Every source uses the main rates, so splitting the target does not change the totals.");
+  page.type("source-share-2", "5");
+  assert.ok(page.get("reconcile").children.some((item) => /^The shares add up to 85%, not 100%\. The other 15% of the target has no source\./.test(item.textContent)));
+  assert.equal(page.rows("source-funnel-rows")[3][0], "Unassigned");
+});
+
+test("choosing a month and typing counts shows planned by now, the pace needed and the stage furthest behind", () => {
+  const page = openPage();
+  page.click("load-example");
+  assert.equal(page.get("progress-block").hidden, true);
+  typeActuals(page);
+  assert.equal(page.get("progress-block").hidden, false);
+  assert.equal(page.text("progress-basis"), "1 of 3 months is done. 20% of the period's volume was planned by now, by the monthly weights.");
+  assert.equal(
+    page.text("progress-sentence"),
+    "Furthest behind is Meeting: 30 so far against 53 planned by now, which is 57.67% of the plan to date and 23 short. " +
+      "To still reach 261 it needs 231 more, which is 115.1 a month for the 2 months left. The plan for those months was 104.1 a month."
+  );
+  assert.deepEqual(page.rows("progress-head")[0], [
+    "Stage", "Planned by now", "Actual so far", "Ahead or behind", "Of plan to date", "Still needed", "Needed a month from here", "Needed a week from here", "Planned a month from here",
+  ]);
+  assert.deepEqual(page.rows("progress-rows"), [
+    ["Lead", "910", "800", "Behind by 110", "88%", "3,746", "1,872.8", "432.2", "1,818.2"],
+    ["Qualified lead", "144", "150", "Ahead by 6", "104.21%", "570", "284.9", "65.8", "287.9"],
+    ["Meeting", "53", "30", "Behind by 23", "57.67%", "231", "115.1", "26.6", "104.1"],
+    ["Opportunity", "27", "20", "Behind by 7", "76.89%", "111", "55.1", "12.7", "52.1"],
+    ["Closed won", "6", "4", "Behind by 2", "72%", "24", "11.9", "2.8", "11.2"],
+  ]);
+  // Only the stage furthest behind is marked.
+  assert.deepEqual(page.get("progress-rows").children.map((row) => row.className), ["", "", "most", "", ""]);
+  // Nothing else on the page moved.
+  assert.equal(page.text("deals"), "28");
+  assert.deepEqual(page.rows("stage-rows")[0], ["Lead", "25%", "4,546", "1,515.2", "349.7", "1,136.4"]);
+  assert.equal(page.get("example-note").hidden, true);
+  // Taking the actuals away again takes the block away.
+  page.type("done", "");
+  [0, 1, 2, 3, 4].forEach((index) => page.type("actual-" + index, ""));
+  assert.equal(page.get("progress-block").hidden, true);
+  assert.equal(page.get("example-note").hidden, false);
+});
+
+test("counts with no month chosen, and a month with no counts, each say what to do next", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.type("actual-0", "800");
+  assert.equal(page.get("progress-block").hidden, false);
+  assert.equal(page.text("progress-sentence"), "Choose how much of the period is done to compare the counts so far with the plan.");
+  assert.equal(page.get("progress-wrap").hidden, true);
+  assert.equal(page.get("progress-help").hidden, true);
+  assert.equal(page.get("progress-basis").hidden, true);
+  assert.deepEqual(page.rows("progress-rows"), []);
+  page.type("actual-0", "");
+  page.type("done", "2");
+  assert.equal(page.text("progress-sentence"), "Type a count so far for at least one stage to compare it with the plan.");
+  assert.equal(page.get("progress-wrap").hidden, false);
+  assert.deepEqual(page.rows("progress-rows")[0], ["Lead", "2,273", "Not set", "", "", "", "", "", "2,272.8"]);
+  page.type("actual-0", "-3");
+  assert.ok(page.get("warnings").children.some((item) => item.textContent === "The count so far for Lead is not a number of 0 or more, so it is left out."));
+  assert.deepEqual(page.rows("progress-rows")[0].slice(0, 4), ["Lead", "2,273", "Not set", ""]);
+});
+
+test("when every month is done the pace columns go and the sentence says the period is over", () => {
+  const page = openPage();
+  page.click("load-example");
+  typeActuals(page);
+  page.type("done", "3");
+  assert.deepEqual(page.rows("progress-head")[0], ["Stage", "Planned by now", "Actual so far", "Ahead or behind", "Of plan to date", "Still needed"]);
+  assert.deepEqual(page.rows("progress-rows")[4], ["Closed won", "28", "4", "Behind by 24", "14.4%", "24"]);
+  assert.match(page.text("progress-sentence"), /The period is over, 231 short of the 261 needed\.$/);
+  assert.equal(page.text("progress-basis"), "3 of 3 months are done, so the whole plan was due by now.");
+});
+
+test("the copied link holds the actuals, and opening it restores them with their section open", () => {
+  const page = openPage();
+  page.click("load-example");
+  typeActuals(page);
+  page.click("copy-link");
+  assert.deepEqual(page.copied, [PAGE + ACTUALS_LINK]);
+  const opened = openPage(ACTUALS_LINK);
+  assert.equal(opened.get("done").value, "1");
+  assert.deepEqual([0, 1, 2, 3, 4].map((index) => opened.get("actual-" + index).value), ["800", "150", "30", "20", "4"]);
+  assert.equal(opened.get("actuals-details").open, true);
+  assert.deepEqual(opened.rows("progress-rows"), page.rows("progress-rows"));
+  assert.equal(opened.text("progress-sentence"), page.text("progress-sentence"));
+  assert.deepEqual(opened.replaced, [PAGE]);
+  // A link with no actuals leaves the section closed and the block hidden.
+  const plain = openPage(EXAMPLE_LINK);
+  assert.notEqual(plain.get("actuals-details").open, true);
+  assert.equal(plain.get("progress-block").hidden, true);
+  assert.equal(plain.get("done").value, "");
+});
+
+test("a link made before the actuals existed opens with the same figures as ever, and copies back as it was", () => {
+  for (const link of [OLD_EXAMPLE_LINK, EXAMPLE_LINK]) {
+    const page = openPage(link);
+    assert.equal(page.text("deals"), "28");
+    assert.deepEqual(page.rows("stage-rows"), [
+      ["Lead", "25%", "4,546", "1,515.2", "349.7", "1,136.4"],
+      ["Qualified lead", "40%", "720", "239.9", "55.4", "180"],
+      ["Meeting", "50%", "261", "86.8", "20.1", "65.1"],
+      ["Opportunity", "22%", "131", "43.4", "10.1", "32.6"],
+      ["Closed won", "", "28", "9.3", "2.2", "7"],
+    ]);
+    assert.deepEqual(page.rows("split-rows")[0], ["Lead", "1,263", "2,778", "506", "4,546"]);
+    assert.deepEqual(page.rows("whatif-rows")[0], ["Lead", "4,546", "3,663", "-883"]);
+    assert.equal(page.get("progress-block").hidden, true);
+    page.click("copy-link");
+    assert.deepEqual(page.copied, [PAGE + link]);
+  }
+});
+
+test("changing the period clears how much is done, says so, and offers the new period's months", () => {
+  const page = openPage();
+  page.click("load-example");
+  typeActuals(page);
+  page.type("period", "year");
+  assert.equal(page.get("done").value, "");
+  assert.equal(page.text("start-status"), "The period changed, so the monthly weights and how much of the period is done were cleared.");
+  assert.equal(options(page).length, 13);
+  assert.equal(options(page)[12], "12=12 of 12 months, to the end of Dec 2027");
+  // The counts are kept, and the page asks for the month again.
+  assert.equal(page.get("actual-0").value, "800");
+  assert.equal(page.text("progress-sentence"), "Choose how much of the period is done to compare the counts so far with the plan.");
+  page.type("done", "6");
+  assert.equal(page.text("progress-basis"), "6 of 12 months are done. 50% of the period's volume was planned by now, with the months split evenly.");
+  page.type("period", "month");
+  assert.equal(page.text("start-status"), "The period changed, so how much of the period is done was cleared.");
+  assert.deepEqual(options(page), ["=Not set", "1=The whole month"]);
+  page.type("done", "1");
+  assert.equal(page.text("progress-basis"), "The month is done, so the whole plan was due by now.");
+});
+
+test("the choices follow the start date, and a start in the middle of a month only counts the months", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.type("done", "2");
+  page.type("start", "2027-04-01");
+  assert.deepEqual(options(page).slice(1), ["1=1 of 3 months, to the end of Apr 2027", "2=2 of 3 months, to the end of May 2027", "3=3 of 3 months, to the end of Jun 2027"]);
+  // The choice is kept: it is a number of months, not a date.
+  assert.equal(page.get("done").value, "2");
+  page.type("start", "2027-04-15");
+  assert.deepEqual(options(page).slice(1), ["1=1 of 3 months", "2=2 of 3 months", "3=3 of 3 months"]);
+  page.type("start", "");
+  assert.deepEqual(options(page).slice(1), ["1=1 of 3 months", "2=2 of 3 months", "3=3 of 3 months"]);
+  assert.equal(page.get("done").value, "2");
+});
+
+test("the counts so far follow the stages when one is added, removed or renamed, and Clear takes them away", () => {
+  const page = openPage();
+  page.click("load-example");
+  typeActuals(page);
+  page.click("add-stage");
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map((index) => page.get("actual-" + index).value), ["800", "150", "30", "20", "", "4"]);
+  assert.equal(page.get("done").value, "1");
+  page.get("stages").children[1].children.slice(-1)[0].click();
+  assert.deepEqual([0, 1, 2, 3, 4].map((index) => page.get("actual-" + index).value), ["800", "30", "20", "", "4"]);
+  page.type("stage-name-0", "Signup");
+  assert.equal(page.text("actual-label-0"), "Signup count so far (optional)");
+  assert.equal(page.rows("progress-rows")[0][0], "Signup");
+  page.click("clear");
+  assert.equal(page.get("done").value, "");
+  assert.deepEqual([0, 1, 2, 3, 4].map((index) => page.get("actual-" + index).value), ["", "", "", "", ""]);
+  assert.equal(page.get("progress-block").hidden, true);
+});
+
+test("every count so far field and the month choice has a label, and the new tables have a name", () => {
+  const page = openPage();
+  page.click("load-example");
+  const labels = page.made.filter((node) => node.tagName === "label").map((node) => node.attributes.for);
+  [0, 1, 2, 3, 4].forEach((index) => assert.ok(labels.includes("actual-" + index), "actual-" + index));
+  assert.match(html, /<label for="done">How much of the period is done<\/label>\s*<select id="done"><\/select>/);
+  for (const [wrap, title] of [["source-funnel", "source-funnel-title"], ["source-rates", "source-rates-title"], ["progress", "progress-title"]]) {
+    assert.match(html, new RegExp(`<div[^>]*class="table-wrap" tabindex="0" role="region" aria-labelledby="${title}">\\s*<table id="${wrap}-table">`), wrap);
+    assert.match(html, new RegExp(`<h[34] id="${title}">`), title);
+  }
+  assert.match(html, /<ul id="reconcile" class="notes" aria-labelledby="reconcile-title"><\/ul>/);
+});
+
+test("hostile names in the source funnel and the actuals only ever land as plain text", () => {
+  const stage = '=HYPERLINK("http://bad.example")<b>x</b>';
+  const source = "<script>alert(1)</script>[x](y)";
+  const link = ACTUALS_LINK.replace("s=Lead:", "s=" + encodeURIComponent(stage) + ":").replace("c=Inbound:", "c=" + encodeURIComponent(source) + ":");
+  const page = openPage(link);
+  assert.equal(page.rows("source-funnel-rows")[0][0], source);
+  assert.equal(page.rows("source-funnel-head")[0][7], stage + " needed");
+  assert.equal(page.rows("source-rates-head")[0][1], source);
+  assert.equal(page.rows("progress-rows")[0][0], stage);
+  assert.equal(page.text("actual-label-0"), stage + " count so far (optional)");
+  assert.ok(page.get("reconcile").children[0].textContent.includes(stage));
+  page.made.forEach((node) => {
+    Object.keys(node.attributes).forEach((key) => {
+      if (key !== "aria-label") assert.ok(!/bad\.example|alert\(1\)/.test(node.attributes[key]), key);
+    });
+    assert.ok(node.href === undefined || !/bad\.example|alert/.test(String(node.href)));
+    assert.ok(!/bad\.example|alert/.test(String(node.id)));
+    assert.ok(!/bad\.example|alert/.test(node.className));
+    // Typed text is never an option's value or a table's class.
+    if (node.tagName === "option") assert.match(String(node.value), /^\d{0,2}$/);
+  });
+  page.click("copy-summary");
+  const summary = page.copied[0];
+  assert.ok(summary.includes('| =HYPERLINK("http\\://bad.example")&lt;b&gt;x&lt;/b&gt; | 910 | 800 | Behind by 110 |'));
+  assert.ok(summary.includes("| &lt;script&gt;alert(1)&lt;/script&gt;\\[x\\](y) | 50% | 250,000 |"));
+  assert.doesNotMatch(summary, /<|>/);
+  page.click("save-csv");
+  const lines = page.downloads[0].text.split("\r\n");
+  assert.equal(lines.length, 31);
+  assert.ok(lines[21].startsWith("<script>alert(1)</script>[x](y),50,250000,"));
+  assert.ok(lines[26].startsWith('"\'=HYPERLINK(""http://bad.example"")<b>x</b>",1,2,'), lines[26]);
+  lines.forEach((line) => assert.doesNotMatch(line, /^[=+\-@]/));
+});
+
+test("the copied summary and the download carry each source's funnel and the actuals", () => {
+  const page = openPage();
+  page.click("load-example");
+  typeActuals(page);
+  page.click("copy-summary");
+  assert.ok(page.copied[0].includes("### Each source's own funnel\n"));
+  assert.ok(page.copied[0].includes("| Outbound | 30% | 150,000 | 9 | Its own | 0.3% | 333.33 | 2,778 | 213.7 | 61.11% |"));
+  assert.ok(page.copied[0].includes("### Actuals so far against the plan\n"));
+  assert.ok(page.copied[0].includes("| Meeting | 53 | 30 | Behind by 23 | 57.67% | 231 | 115.1 | 26.6 | 104.1 |"));
+  page.click("save-csv");
+  const lines = page.downloads[0].text.split("\r\n");
+  assert.equal(lines.length, 31);
+  assert.equal(lines[22], "Outbound,30,150000,8.333333333333334,10,30,50,20,0.3,333.33333333333337,2777.7777777777774,61.11111111111111,,,,");
+  assert.equal(lines[28], "Meeting,1,2,52.02020202020202,53,30,-23,57.66990291262136,230.1010101010101,115.1,26.6,104.1,,,,");
+});
+
+test("the page says what the actuals are and are not, in the same words as the summary", () => {
+  const Report = require("../report.js");
+  const flat = html.replace(/\s+/g, " ");
+  assert.ok(flat.includes(Report.PROGRESS_NOTE));
+  assert.ok(flat.includes("You choose the month: the page does not read the date for this."));
+  assert.ok(flat.includes("Leave it all blank to skip it."));
+  // The actuals add no new reading of the clock. Today is still read in one place.
+  assert.equal(read("app.js").match(/new Date\(/g).length, 1);
+  const actuals = read("app.js").slice(read("app.js").indexOf("function buildDone("), read("app.js").indexOf("// The labels that carry a stage or source name"));
+  assert.ok(actuals.length > 0);
+  assert.doesNotMatch(actuals, /Date|todayIso/);
+  const math = read("funnel.js");
+  const progress = math.slice(math.indexOf("// Actuals so far against the plan."), math.indexOf("var deals = roundUp(dealsExact);"));
+  assert.ok(progress.length > 0);
+  assert.doesNotMatch(progress, /today|Date/);
 });
 
 // The numbers and links in the README are checked against the code, so the

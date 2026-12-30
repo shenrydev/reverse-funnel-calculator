@@ -19,6 +19,8 @@
   var weightCount = 0;
   // The period the weight fields were built for.
   var weightPeriod = "";
+  // The period and start date the "how much is done" choices were built for.
+  var doneKey = null;
   var lastResult = null;
 
   function byId(id) {
@@ -181,6 +183,39 @@
     byId("weights-none").hidden = weightCount > 0;
   }
 
+  // The choices for how much of the period is done: one for each month. They
+  // name the month when the period starts on the first of one. Built again
+  // only when the period or the start date changes.
+  function buildDone(state) {
+    var key = state.period + " " + state.start;
+    var select = byId("done");
+    if (key !== doneKey) {
+      doneKey = key;
+      empty(select);
+      var none = make("option", "", "Not set");
+      none.value = "";
+      select.appendChild(none);
+      var labels = Calc.monthLabels(state.start, state.period);
+      labels.forEach(function (label, index) {
+        var text = labels.length === 1 ? "The whole month" : index + 1 + " of " + labels.length + " months";
+        if (labels.length > 1 && label.indexOf("Month ") !== 0) text += ", to the end of " + label;
+        var option = make("option", "", text);
+        option.value = String(index + 1);
+        select.appendChild(option);
+      });
+    }
+    select.value = state.actuals.months;
+  }
+
+  // One count so far for each stage.
+  function buildActuals(state) {
+    var box = byId("actuals");
+    empty(box);
+    state.actuals.counts.forEach(function (count, index) {
+      box.appendChild(field("", numberInput("actual-" + index, count), "actual-label-" + index));
+    });
+  }
+
   // The labels that carry a stage or source name, or a month, follow what is typed.
   function refreshLabels(state) {
     var names = state.stages.map(function (stage, index) {
@@ -189,6 +224,8 @@
     var months = Calc.monthLabels(state.start, state.period);
     for (var month = 0; month < weightCount; month++) byId("weight-label-" + month).textContent = "Weight for " + months[month];
     byId("cost-label").textContent = "Cost for each " + names[0] + " (optional)";
+    for (var stage = 0; stage < stageCount; stage++) byId("actual-label-" + stage).textContent = names[stage] + " count so far (optional)";
+    buildDone(state);
     for (var each = 0; each < sourceCount; each++) {
       byId("source-cost-label-" + each).textContent =
         (state.sources[each].name || "Source " + (each + 1)) + ": cost for each " + names[0] + " (optional, blank uses the overall cost)";
@@ -222,8 +259,10 @@
     buildSources(state);
     buildWhatIf(state);
     buildWeights(state);
+    buildActuals(state);
     refreshLabels(state);
     if (state.weights.join("") !== "") byId("weights-details").open = true;
+    if (state.actuals.months + state.actuals.counts.join("") !== "") byId("actuals-details").open = true;
     var costs = state.cost + state.sources.map(function (source) {
       return source.cost;
     }).join("");
@@ -238,6 +277,7 @@
     var stages = [];
     var sources = [];
     var whatIfRates = [];
+    var counts = [];
     for (var i = 0; i < stageCount; i++) {
       var last = i === stageCount - 1;
       stages.push({
@@ -246,6 +286,7 @@
         days: last ? "" : byId("stage-days-" + i).value,
       });
       if (!last) whatIfRates.push(byId("whatif-rate-" + i).value);
+      counts.push(byId("actual-" + i).value);
     }
     for (var s = 0; s < sourceCount; s++) {
       var rates = [];
@@ -272,6 +313,7 @@
       whatIf: { deal: byId("whatif-deal").value, rates: whatIfRates },
       weights: weights,
       cost: byId("cost").value,
+      actuals: { months: byId("done").value, counts: counts },
     });
   }
 
@@ -334,15 +376,24 @@
   // Works everything out from what is typed and redraws the results.
   function render() {
     var state = readForm();
-    // A new period has different months, so a weight typed for the old one
-    // means nothing in it. The weights are cleared, never kept by position.
+    // A new period has different months, so a weight typed for the old one,
+    // or a number of months done in it, means nothing in the new one. They
+    // are cleared, never kept by position.
     if (state.period !== weightPeriod) {
       var hadWeights = state.weights.join("") !== "";
+      // Read from the field itself: a choice that does not fit the new period is already left out of `state`.
+      var hadDone = byId("done").value !== "";
       state.weights = state.weights.map(function () {
         return "";
       });
+      state.actuals.months = "";
       buildWeights(state);
-      if (hadWeights) setStatus("start-status", "The period changed, so the monthly weights were cleared.");
+      var cleared = [];
+      if (hadWeights) cleared.push("the monthly weights");
+      if (hadDone) cleared.push("how much of the period is done");
+      if (cleared.length > 0) {
+        setStatus("start-status", "The period changed, so " + cleared.join(" and ") + (hadWeights ? " were" : " was") + " cleared.");
+      }
     }
     refreshLabels(state);
     var result = Calc.compute(state, todayIso());
@@ -415,6 +466,45 @@
         tableRow(splitRows, stage.name, sources.map(function (source) {
           return Calc.formatCount(source.counts[index]);
         }).concat([Calc.formatCount(stage.count)]));
+      });
+    }
+
+    if (result.split.active) {
+      var funnels = Report.sourceTable(result, Calc);
+      headRow(byId("source-funnel-head"), funnels.headers);
+      var funnelRows = byId("source-funnel-rows");
+      empty(funnelRows);
+      funnels.rows.forEach(function (cells, index) {
+        tableRow(funnelRows, cells[0], cells.slice(1), index === funnels.rows.length - 1 ? "total" : "");
+      });
+      var used = Report.sourceRatesTable(result, Calc);
+      headRow(byId("source-rates-head"), used.headers);
+      var usedRows = byId("source-rates-rows");
+      empty(usedRows);
+      used.rows.forEach(function (cells) {
+        tableRow(usedRows, cells[0], cells.slice(1));
+      });
+    }
+    var reconcile = byId("reconcile");
+    empty(reconcile);
+    result.split.notes.forEach(function (note) {
+      reconcile.appendChild(make("li", "", note));
+    });
+
+    var progress = result.progress;
+    byId("progress-block").hidden = !progress.active;
+    byId("progress-basis").textContent = progress.basis;
+    byId("progress-basis").hidden = progress.basis === "";
+    byId("progress-sentence").textContent = progress.sentence || progress.note;
+    byId("progress-wrap").hidden = !progress.compared;
+    byId("progress-help").hidden = !progress.compared;
+    var progressRows = byId("progress-rows");
+    empty(progressRows);
+    if (progress.compared) {
+      var soFar = Report.progressTable(result, Calc);
+      headRow(byId("progress-head"), soFar.headers);
+      soFar.rows.forEach(function (cells, index) {
+        tableRow(progressRows, cells[0], cells.slice(1), index === progress.behind ? "most" : "");
       });
     }
 
