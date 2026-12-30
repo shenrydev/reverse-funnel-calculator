@@ -1463,3 +1463,341 @@ test("a very large cost on a very large funnel is refused or shown as too large,
   allFinite(result, "result");
   assert.equal(F.formatNumber(result.spend.total), "Too large to show");
 });
+
+// Actuals so far against the plan.
+
+const withActuals = (months, list, changes) => Object.assign(example(), { actuals: { months, counts: list } }, changes || {});
+const SO_FAR = ["800", "150", "30", "20", "4"];
+
+test("with no months done and no counts, nothing about actuals is active and nothing else changes", () => {
+  const plain = run(example());
+  assert.equal(plain.progress.active, false);
+  assert.equal(plain.progress.compared, false);
+  assert.deepEqual(plain.progress.rows, []);
+  assert.equal(plain.progress.sentence, "");
+  assert.equal(plain.progress.note, "");
+  assert.deepEqual(plain.state.actuals, { months: "", counts: ["", "", "", "", ""] });
+  // A state with no actuals key at all, as an old link gives, is the same.
+  const old = example();
+  delete old.actuals;
+  assert.deepEqual(run(old), plain);
+  // Actuals change nothing outside their own block.
+  const withThem = run(withActuals("1", SO_FAR));
+  ["stages", "split", "monthly", "spend", "sensitivity", "whatIf", "problems", "warnings", "deals", "dealsNote"].forEach((key) => {
+    assert.deepEqual(withThem[key], plain[key], key);
+  });
+});
+
+test("the example one month in: planned by now follows the monthly weights", () => {
+  const progress = run(withActuals("1", SO_FAR)).progress;
+  assert.equal(progress.active, true);
+  assert.equal(progress.compared, true);
+  assert.equal(progress.monthsDone, 1);
+  assert.equal(progress.monthsLeft, 2);
+  assert.ok(Math.abs(progress.share - 0.2) < 1e-12);
+  assert.equal(progress.basis, "1 of 3 months is done. 20% of the period's volume was planned by now, by the monthly weights.");
+  assert.deepEqual(progress.rows.map((row) => row.planned), [910, 144, 53, 27, 6]);
+  assert.deepEqual(progress.rows.map((row) => row.actual), [800, 150, 30, 20, 4]);
+  assert.deepEqual(progress.rows.map((row) => row.gap), [-110, 6, -23, -7, -2]);
+  assert.deepEqual(progress.rows.map((row) => row.status), ["Behind", "Ahead", "Behind", "Behind", "Behind"]);
+  assert.deepEqual(progress.rows.map((row) => row.remaining), [3746, 570, 231, 111, 24]);
+  assert.deepEqual(progress.rows.map((row) => row.pacePerMonth), [1872.8, 284.9, 115.1, 55.1, 11.9]);
+  assert.deepEqual(progress.rows.map((row) => row.pacePerWeek), [432.2, 65.8, 26.6, 12.7, 2.8]);
+  assert.deepEqual(progress.rows.map((row) => row.planPerMonth), [1818.2, 287.9, 104.1, 52.1, 11.2]);
+  assert.deepEqual(progress.rows.map((row) => F.formatNumber(row.percent)), ["88", "104.21", "57.67", "76.89", "72"]);
+  assert.equal(progress.behind, 2);
+  assert.equal(
+    progress.sentence,
+    "Furthest behind is Meeting: 30 so far against 53 planned by now, which is 57.67% of the plan to date and 23 short. " +
+      "To still reach 261 it needs 231 more, which is 115.1 a month for the 2 months left. The plan for those months was 104.1 a month."
+  );
+});
+
+test("the figures behind a row are the plain sums the README states", () => {
+  const result = run(withActuals("1", SO_FAR));
+  const lead = result.progress.rows[0];
+  assert.ok(Math.abs(lead.plannedExact - result.stages[0].exact * 0.2) < 1e-9);
+  assert.ok(Math.abs(lead.remainingExact - (result.stages[0].exact - 800)) < 1e-9);
+  assert.equal(lead.pacePerMonth, F.roundUpTenth(lead.remainingExact / 2));
+  assert.equal(lead.pacePerWeek, F.roundUpTenth(lead.remainingExact / (2 * 52 / 12)));
+  assert.equal(lead.planPerMonth, F.roundUpTenth((result.stages[0].exact * 0.8) / 2));
+  assert.ok(Math.abs(lead.percent - (800 / lead.plannedExact) * 100) < 1e-9);
+  assert.equal(lead.plan, result.stages[0].count);
+});
+
+test("with no weights the months done are an even share of the period", () => {
+  const progress = run(withActuals("2", SO_FAR, { weights: [] })).progress;
+  assert.ok(Math.abs(progress.share - 2 / 3) < 1e-12);
+  assert.equal(progress.basis, "2 of 3 months are done. 66.67% of the period's volume was planned by now, with the months split evenly.");
+  assert.deepEqual(progress.rows.map((row) => row.planned), [3031, 480, 174, 87, 19]);
+  assert.equal(progress.monthsLeft, 1);
+  assert.match(progress.sentence, /for the 1 month left\. The plan for that month was /);
+});
+
+test("a year with weights: the share done is the sum of the months done", () => {
+  const state = F.normalize(withActuals("3", ["100", "", "", "", "2"], { period: "year", weights: ["1", "1", "2", "", "", "", "", "", "", "", "", "4"] }));
+  const progress = run(state).progress;
+  assert.ok(Math.abs(progress.share - 0.5) < 1e-12);
+  assert.equal(progress.monthsLeft, 9);
+  assert.equal(progress.rows[0].planned, F.roundUp(run(state).stages[0].exact / 2));
+  // Only stages with a count are compared.
+  assert.deepEqual(progress.rows.map((row) => row.status), ["Behind", "", "", "", "Behind"]);
+  assert.deepEqual(progress.rows.map((row) => row.remaining), [4446, null, null, null, 26]);
+});
+
+test("every month done is the whole plan, with no pace left to give", () => {
+  const progress = run(withActuals("3", SO_FAR)).progress;
+  assert.equal(progress.share, 1);
+  assert.equal(progress.monthsLeft, 0);
+  assert.equal(progress.basis, "3 of 3 months are done, so the whole plan was due by now.");
+  assert.deepEqual(progress.rows.map((row) => row.planned), [4546, 720, 261, 131, 28]);
+  progress.rows.forEach((row) => {
+    assert.equal(row.pacePerMonth, null);
+    assert.equal(row.pacePerWeek, null);
+    assert.equal(row.planPerMonth, null);
+  });
+  assert.equal(
+    progress.sentence,
+    "Furthest behind is Meeting: 30 so far against 261 planned by now, which is 11.53% of the plan to date and 231 short. The period is over, 231 short of the 261 needed."
+  );
+});
+
+test("a period of one month has one choice: the month is done", () => {
+  const state = F.normalize(withActuals("1", ["5000", "", "", "", "30"], { period: "month" }));
+  const progress = run(state).progress;
+  assert.equal(progress.share, 1);
+  assert.equal(progress.basis, "The month is done, so the whole plan was due by now.");
+  assert.deepEqual(progress.rows.map((row) => row.status), ["Ahead", "", "", "", "Ahead"]);
+  assert.equal(progress.sentence, "No stage with a count so far is behind its plan to date.");
+  assert.equal(progress.behind, null);
+});
+
+test("a stage that is ahead of the whole period's count needs nothing more", () => {
+  const progress = run(withActuals("1", ["9000", "", "", "", "28"])).progress;
+  assert.equal(progress.rows[0].remaining, 0);
+  assert.equal(progress.rows[0].pacePerMonth, 0);
+  assert.equal(progress.rows[4].status, "Ahead");
+  assert.equal(progress.rows[4].remaining, 0);
+  assert.equal(progress.sentence, "No stage with a count so far is behind its plan to date.");
+});
+
+test("a count equal to the plan to date is on plan, and a count of 0 is a real count", () => {
+  const progress = run(withActuals("1", ["910", "0", "", "", ""])).progress;
+  assert.equal(progress.rows[0].status, "On plan");
+  assert.equal(progress.rows[0].gap, 0);
+  assert.equal(progress.rows[1].status, "Behind");
+  assert.equal(progress.rows[1].actual, 0);
+  assert.equal(progress.rows[1].percent, 0);
+  assert.equal(progress.rows[1].remaining, 720);
+  assert.equal(progress.behind, 1);
+  assert.match(progress.sentence, /^Furthest behind is Qualified lead: 0 so far against 144 planned by now, which is 0% of the plan to date and 144 short\./);
+});
+
+test("counts with no months done, and months done with no counts, each say what is missing", () => {
+  const onlyCounts = run(withActuals("", SO_FAR)).progress;
+  assert.equal(onlyCounts.active, true);
+  assert.equal(onlyCounts.compared, false);
+  assert.deepEqual(onlyCounts.rows, []);
+  assert.equal(onlyCounts.note, "Choose how much of the period is done to compare the counts so far with the plan.");
+  const onlyMonths = run(withActuals("1", [])).progress;
+  assert.equal(onlyMonths.compared, true);
+  assert.equal(onlyMonths.note, "Type a count so far for at least one stage to compare it with the plan.");
+  assert.equal(onlyMonths.sentence, "");
+  assert.deepEqual(onlyMonths.rows.map((row) => row.planned), [910, 144, 53, 27, 6]);
+  assert.deepEqual(onlyMonths.rows.map((row) => row.planPerMonth), [1818.2, 287.9, 104.1, 52.1, 11.2]);
+});
+
+for (const bad of ["-5", "abc", "1e5", "0x10", "=1+1", "<b>", "9".repeat(17), "NaN"]) {
+  test(`a count so far of ${bad.slice(0, 8)} is left out and named, never used`, () => {
+    const result = run(withActuals("1", [bad, "150", "", "", ""]));
+    assert.ok(result.warnings.includes("The count so far for Lead is not a number of 0 or more, so it is left out."));
+    assert.equal(result.progress.rows[0].actual, null);
+    assert.equal(result.progress.rows[0].status, "");
+    assert.equal(result.progress.rows[1].status, "Ahead");
+  });
+}
+
+for (const bad of ["0", "4", "13", "-1", "1.5", "1e0", "abc", " ", "<b>", "100", null, undefined, {}, [], 0, 4, NaN, Infinity]) {
+  test(`months done of ${JSON.stringify(bad) || String(bad)} in a quarter counts as not set`, () => {
+    assert.equal(F.normalize(withActuals(bad, [])).actuals.months, "");
+  });
+}
+
+test("months done is kept only when it fits the period", () => {
+  assert.equal(F.normalize(withActuals("3", [])).actuals.months, "3");
+  assert.equal(F.normalize(withActuals(2, [])).actuals.months, "2");
+  assert.equal(F.normalize(withActuals("03", [])).actuals.months, "3");
+  assert.equal(F.normalize(withActuals("12", [], { period: "year" })).actuals.months, "12");
+  assert.equal(F.normalize(withActuals("13", [], { period: "year" })).actuals.months, "");
+  assert.equal(F.normalize(withActuals("1", [], { period: "month" })).actuals.months, "1");
+  assert.equal(F.normalize(withActuals("2", [], { period: "month" })).actuals.months, "");
+});
+
+test("the counts so far follow the stages when one is added or removed", () => {
+  const state = withActuals("1", SO_FAR);
+  assert.deepEqual(F.addStage(state).actuals.counts, ["800", "150", "30", "20", "", "4"]);
+  assert.deepEqual(F.removeStage(state, 1).actuals.counts, ["800", "30", "20", "4"]);
+  assert.deepEqual(F.removeStage(state, 4).actuals.counts, ["800", "150", "30", "20"]);
+  assert.equal(F.addStage(state).actuals.months, "1");
+  // There is always exactly one place for each stage.
+  assert.deepEqual(F.normalize(withActuals("1", ["1", "2", "3", "4", "5", "6", "7"])).actuals.counts, ["1", "2", "3", "4", "5"]);
+  assert.deepEqual(F.normalize(withActuals("1", "junk")).actuals.counts, ["", "", "", "", ""]);
+  assert.deepEqual(F.normalize(Object.assign(example(), { actuals: "junk" })).actuals, { months: "", counts: ["", "", "", "", ""] });
+});
+
+test("a stage whose plan cannot be worked out has no plan to date, and the rest still compare", () => {
+  const state = withActuals("1", SO_FAR);
+  state.sources = [];
+  state.stages[1].rate = "";
+  const progress = run(state).progress;
+  assert.deepEqual(progress.rows.map((row) => row.planned), [null, null, 51, 26, 6]);
+  assert.deepEqual(progress.rows.map((row) => row.status), ["", "", "Behind", "Behind", "Behind"]);
+  assert.equal(progress.rows[0].remaining, null);
+  assert.equal(progress.rows[0].pacePerMonth, null);
+  // With no target at all nothing can be compared, and the page is told so.
+  const none = run(withActuals("1", SO_FAR, { target: "" })).progress;
+  assert.equal(none.note, "No count so far can be compared with the plan yet. See the notes above.");
+  assert.equal(none.sentence, "");
+});
+
+test("junk in the actuals never produces a number that is not finite", () => {
+  const junk = ["", " ", "0", "-0", "-1", "1e308", "9".repeat(15), "0.0000001", "abc", "NaN", "Infinity", "<img>", "=1", null, undefined, {}, [], 7, -7, NaN, Infinity];
+  junk.forEach((a, i) => {
+    const b = junk[(i * 7 + 3) % junk.length];
+    for (const months of ["1", "2", "3", a]) {
+      for (const base of [example(), simple(), F.emptyState(TODAY)]) {
+        const result = run(Object.assign(base, { actuals: { months, counts: [a, b, a, b, a] } }));
+        JSON.stringify(result.progress, (key, value) => {
+          if (typeof value === "number") assert.ok(isFinite(value), key);
+          if (typeof value === "string") assert.doesNotMatch(value, /NaN|Infinity|undefined|null/, key);
+          return value;
+        });
+      }
+    }
+  });
+});
+
+// Each source as a funnel of its own.
+
+test("each source of the example is a funnel of its own: revenue, deals, its rate to a won deal and its lead count", () => {
+  const sources = run(example()).split.sources;
+  assert.deepEqual(sources.map((source) => source.revenue), [250000, 150000, 100000]);
+  assert.deepEqual(sources.map((source) => F.formatNumber(source.dealsExact, 4)), ["13.8889", "8.3333", "5.5556"]);
+  assert.deepEqual(sources.map((source) => F.formatNumber(source.overallRate, 4)), ["1.1", "0.3", "1.1"]);
+  assert.deepEqual(sources.map((source) => F.formatNumber(source.perDeal)), ["90.91", "333.33", "90.91"]);
+  assert.deepEqual(sources.map((source) => source.counts[0]), [1263, 2778, 506]);
+  assert.deepEqual(sources.map((source) => source.perWeek), [97.2, 213.7, 38.9]);
+  assert.deepEqual(sources.map((source) => F.formatNumber(source.topShare)), ["27.78", "61.11", "11.11"]);
+  assert.deepEqual(sources[1].rates, [10, 30, 50, 20]);
+  assert.deepEqual(sources[0].rates, [25, 40, 50, 22]);
+});
+
+test("a source's figures are the plain sums the README states", () => {
+  const result = run(example());
+  result.split.sources.forEach((source) => {
+    assert.ok(Math.abs(source.revenue - result.target * (source.share / 100)) < 1e-6);
+    assert.ok(Math.abs(source.dealsExact - source.revenue / result.deal) < 1e-9);
+    const product = source.rates.reduce((all, rate) => all * (rate / 100), 1);
+    assert.ok(Math.abs(source.overallRate - product * 100) < 1e-9);
+    assert.ok(Math.abs(source.exact[0] - source.dealsExact / product) < 1e-6);
+    assert.ok(Math.abs(source.perDeal - source.exact[0] / source.dealsExact) < 1e-6);
+  });
+});
+
+test("the sources reconcile to the plan: revenue, deals and every stage add up at full precision", () => {
+  const result = run(example());
+  const sum = (pick) => result.split.sources.reduce((total, source) => total + pick(source), 0);
+  assert.ok(Math.abs(sum((source) => source.revenue) - result.target) < 1e-6);
+  assert.ok(Math.abs(sum((source) => source.dealsExact) - result.dealsExact) < 1e-9);
+  result.stages.forEach((stage, index) => assert.ok(Math.abs(sum((source) => source.exact[index]) - stage.exact) < 1e-6, stage.name));
+  assert.ok(Math.abs(sum((source) => source.topShare) - 100) < 1e-9);
+});
+
+test("the example's notes say the sources add up, where rounding shows more, and what the own rates add", () => {
+  const split = run(example()).split;
+  assert.deepEqual(split.notes, [
+    "The sources add up to the plan. At full precision their Lead counts sum to 4,545.4545, the figure the total of 4,546 is rounded up from.",
+    "Each source is rounded up on its own, so the shown source counts add up to more than the shown total at Lead (4,547 against 4,546), " +
+      "Qualified lead (721 against 720), Meeting (262 against 261), Opportunity (132 against 131) and Closed won (29 against 28). That is rounding, not extra volume.",
+    "At the main rates alone the whole target would need a Lead count of 2,526. With each source's own rates the plan needs 4,546, which is 2,020 more.",
+  ]);
+  assert.deepEqual(split.rounding.map((item) => [item.name, item.sum, item.total, item.over]), [
+    ["Lead", 4547, 4546, 1], ["Qualified lead", 721, 720, 1], ["Meeting", 262, 261, 1], ["Opportunity", 132, 131, 1], ["Closed won", 29, 28, 1],
+  ]);
+  assert.deepEqual(split.main.counts, [2526, 632, 253, 127, 28]);
+});
+
+test("sources that all use the main rates say the split changes nothing", () => {
+  const state = simple({ sources: [{ name: "A", share: "50" }, { name: "B", share: "50" }] });
+  const result = run(state);
+  assert.deepEqual(result.split.notes, [
+    "The sources add up to the plan. At full precision their Lead counts sum to 800, the figure the total of 800 is rounded up from.",
+    "The shown source counts add up to the shown total at every stage.",
+    "Every source uses the main rates, so splitting the target does not change the totals.",
+  ]);
+  assert.deepEqual(result.split.rounding, []);
+  assert.deepEqual(counts(result), counts(run(simple())));
+});
+
+test("own rates that are better than the main rates say the plan needs fewer", () => {
+  const state = simple({ sources: [{ name: "A", share: "100", own: true, rates: ["40", "50", "25"] }] });
+  const notes = run(state).split.notes;
+  assert.equal(notes[2], "At the main rates alone the whole target would need a Lead count of 800. With each source's own rates the plan needs 400, which is 400 fewer.");
+  const same = run(simple({ sources: [{ name: "A", share: "100", own: true, rates: ["20", "50", "25"] }] })).split.notes;
+  assert.equal(same[2], "At the main rates alone the whole target would need a Lead count of 800. With each source's own rates the plan needs 800, the same.");
+});
+
+test("shares short of 100% are said plainly, and the rest is shown as Unassigned", () => {
+  const state = simple({ sources: [{ name: "A", share: "60" }, { name: "B", share: "15" }] });
+  const split = run(state).split;
+  assert.deepEqual(split.sources.map((source) => source.name), ["A", "B", "Unassigned"]);
+  assert.ok(split.notes.includes(
+    "The shares add up to 75%, not 100%. The other 25% of the target has no source. It is shown as Unassigned at the main rates, so the totals still cover the whole target."
+  ));
+  assert.equal(split.sources[2].revenue, 25000);
+  assert.equal(split.sources[2].counts[0], 200);
+});
+
+test("shares over 100% leave the split out, with no source funnels and no notes", () => {
+  const split = run(simple({ sources: [{ name: "A", share: "80" }, { name: "B", share: "30" }] })).split;
+  assert.equal(split.active, false);
+  assert.deepEqual(split.sources, []);
+  assert.deepEqual(split.notes, []);
+  assert.equal(split.main, null);
+});
+
+test("a source with a missing rate has no rate to a won deal, and the notes say what cannot be added up", () => {
+  const state = simple({ sources: [{ name: "A", share: "50" }, { name: "B", share: "50", own: true, rates: ["20", "", "25"] }] });
+  const split = run(state).split;
+  assert.equal(split.sources[1].overallRate, null);
+  assert.equal(split.sources[1].perDeal, null);
+  assert.equal(split.sources[1].perWeek, null);
+  assert.equal(split.sources[1].topShare, null);
+  assert.equal(split.sources[0].topShare, null);
+  assert.equal(split.notes[0], "The sources cannot be added up at Lead until the rates named above are filled in.");
+  // The stages that can be added up still are.
+  assert.deepEqual(split.rounding, []);
+  assert.equal(split.notes.length, 1 + 0 + 0);
+});
+
+test("a source with no share has a funnel of zeros and takes no part in the sums", () => {
+  const state = simple({ sources: [{ name: "A", share: "100" }, { name: "B", share: "0", own: true, rates: ["", "", ""] }] });
+  const split = run(state).split;
+  assert.equal(split.sources[1].revenue, 0);
+  assert.equal(split.sources[1].topShare, 0);
+  assert.equal(split.sources[0].topShare, 100);
+  assert.equal(split.notes[2], "Every source uses the main rates, so splitting the target does not change the totals.");
+});
+
+test("junk in the sources never puts NaN or a missing word in a note or a figure", () => {
+  const junk = ["", "0", "-1", "abc", "1e999", "100", "101", "50", "0.0000001", null, undefined, {}, []];
+  junk.forEach((a, i) => {
+    const b = junk[(i * 5 + 2) % junk.length];
+    const result = run(simple({ target: i % 4 === 0 ? a : "100000", sources: [{ name: "A", share: a, own: i % 2 === 0, rates: [a, b, a] }, { name: "", share: b, own: true, rates: [b, "50", "25"] }] }));
+    JSON.stringify(result.split, (key, value) => {
+      if (typeof value === "number") assert.ok(isFinite(value), key);
+      if (typeof value === "string") assert.doesNotMatch(value, /NaN|Infinity|undefined|null/, key);
+      return value;
+    });
+  });
+});

@@ -173,7 +173,8 @@
 
   // Turns anything into a well formed set of inputs: 2 to 8 stages, at most
   // four sources, every rate list the right length, one weight for each month
-  // of a quarter or a year, every value short text.
+  // of a quarter or a year, one count so far for each stage, every value
+  // short text.
   // Nothing is judged here. Blank and wrong values are reported by compute().
   function normalize(input) {
     var raw = input && typeof input === "object" ? input : {};
@@ -197,6 +198,7 @@
     });
     var whatIf = raw.whatIf && typeof raw.whatIf === "object" ? raw.whatIf : {};
     var period = Object.prototype.hasOwnProperty.call(PERIODS, raw.period) ? raw.period : "quarter";
+    var actuals = raw.actuals && typeof raw.actuals === "object" ? raw.actuals : {};
     return {
       target: cleanField(raw.target),
       period: period,
@@ -211,7 +213,19 @@
       weights: PERIODS[period] > 1 ? fill(raw.weights, PERIODS[period], cleanField) : [],
       // What one unit at the top of the funnel costs. Optional.
       cost: cleanField(raw.cost),
+      // How the period is going so far. Optional. `months` is how many whole
+      // months of the period are done, and there is one count for each stage.
+      actuals: { months: monthsDone(actuals.months, PERIODS[period]), counts: fill(actuals.counts, stages.length, cleanField) },
     };
+  }
+
+  // How many months of the period are done: a whole number from 1 to the
+  // months in the period, as text, or blank.
+  function monthsDone(value, months) {
+    var text = cleanField(value);
+    if (!/^\d{1,2}$/.test(text)) return "";
+    var number = Number(text);
+    return number >= 1 && number <= months ? String(number) : "";
   }
 
   // The page as it opens and after "Clear": the five example stage names and
@@ -266,6 +280,7 @@
       source.rates.splice(at, 0, "");
     });
     state.whatIf.rates.splice(at, 0, "");
+    state.actuals.counts.splice(at, 0, "");
     return normalize(state);
   }
 
@@ -281,6 +296,7 @@
       source.rates.splice(step, 1);
     });
     state.whatIf.rates.splice(step, 1);
+    state.actuals.counts.splice(index, 1);
     return normalize(state);
   }
 
@@ -590,20 +606,92 @@
       warnings.push(plural(blankDays, "step has", "steps have") + " no days, so " + (blankDays === 1 ? "it counts" : "they count") + " as 0 days in the cycle and the dates.");
     }
 
-    // The split, one column for each source.
+    // The split, one column for each source. Each source is a funnel of its
+    // own: its share of the revenue, its deals, the rates it uses, and what
+    // that asks of the top of the funnel.
+    var topTotal = base.total[0];
     var split = {
       active: splitActive,
       sources: !splitActive ? [] : tracks.map(function (track, index) {
+        var exact = base.each[index];
+        var rates = values(track.rates);
+        var overall = rates.reduce(function (product, rate) {
+          return product === null || rate === null ? null : (product * rate) / 100;
+        }, 100);
+        var used = track.share > 0;
         return {
           name: track.name,
           share: track.sharePercent,
           own: track.own,
-          rates: values(track.rates),
-          exact: base.each[index],
-          counts: base.each[index].map(roundUp),
+          rates: rates,
+          exact: exact,
+          counts: exact.map(roundUp),
+          revenue: target.value === null ? null : target.value * track.share,
+          dealsExact: exact[steps],
+          // The share of the first stage that ends as a won deal, in percent.
+          overallRate: overall,
+          // How many at the first stage it takes to win one deal.
+          perDeal: overall === null ? null : 100 / overall,
+          perWeek: exact[0] === null ? null : roundUpTenth(exact[0] / weeks),
+          topShare: !used ? 0 : exact[0] === null || topTotal === null || topTotal === 0 ? null : (exact[0] / topTotal) * 100,
         };
       }),
+      main: null,
+      rounding: [],
+      notes: [],
     };
+    if (splitActive) {
+      // The same target at the main rates alone, with no split.
+      var mainExact = chain(dealsExact, values(main));
+      split.main = { exact: mainExact, counts: mainExact.map(roundUp) };
+      var hasOwn = tracks.some(function (track) {
+        return track.own && track.share > 0;
+      });
+      if (topTotal === null) {
+        split.notes.push("The sources cannot be added up at " + names[0] + " until the rates named above are filled in.");
+      } else {
+        split.notes.push(
+          "The sources add up to the plan. At full precision their " + names[0] + " counts sum to " + formatNumber(topTotal, 4) +
+            ", the figure the total of " + formatCount(roundUp(topTotal)) + " is rounded up from."
+        );
+      }
+      // Where the rounded source counts do not add up to the rounded total.
+      names.forEach(function (name, index) {
+        var total = roundUp(base.total[index]);
+        if (total === null) return;
+        var sum = 0;
+        tracks.forEach(function (track, each) {
+          if (track.share > 0) sum += roundUp(base.each[each][index]);
+        });
+        if (sum !== total) split.rounding.push({ stage: index, name: name, sum: sum, total: total, over: sum - total });
+      });
+      if (split.rounding.length > 0) {
+        split.notes.push(
+          "Each source is rounded up on its own, so the shown source counts add up to more than the shown total at " +
+            joinNames(split.rounding.map(function (item) {
+              return item.name + " (" + formatCount(item.sum) + " against " + formatCount(item.total) + ")";
+            })) + ". That is rounding, not extra volume."
+        );
+      } else if (topTotal !== null) split.notes.push("The shown source counts add up to the shown total at every stage.");
+      if (shareTotal < 100 - 1e-9) {
+        split.notes.push(
+          "The shares add up to " + formatNumber(shareTotal) + "%, not 100%. The other " + formatNumber(100 - shareTotal) +
+            "% of the target has no source. It is shown as " + UNASSIGNED + " at the main rates, so the totals still cover the whole target."
+        );
+      }
+      if (!hasOwn) split.notes.push("Every source uses the main rates, so splitting the target does not change the totals.");
+      else if (topTotal !== null && mainExact[0] !== null) {
+        var withOwn = roundUp(topTotal);
+        var atMain = roundUp(mainExact[0]);
+        var apart = withOwn - atMain;
+        split.notes.push(
+          "At the main rates alone the whole target would need a " + names[0] + " count of " + formatCount(atMain) + ". With each source's own rates the plan needs " +
+            formatCount(withOwn) + (apart === 0 ? ", the same." : ", which is " + formatCount(Math.abs(apart)) + (apart > 0 ? " more." : " fewer."))
+        );
+      } else if (topTotal !== null) {
+        split.notes.push("Fill in every main rate to see what the same target would need with no source rates of its own.");
+      }
+    }
 
     // Sensitivity: move one step's rate up or down by a number of points, in
     // every source at once, and see what the top of the funnel becomes.
@@ -832,6 +920,99 @@
     // The by month table is worth showing once there are weights or a spend to split.
     monthly.show = monthly.available && (monthly.active || spend.total !== null);
 
+    // Actuals so far against the plan. Optional: with no months done and no
+    // counts typed, nothing here is active and nothing else changes. The plan
+    // to date is each stage's exact count times the share of the months that
+    // are done, by the same weights as the by month table. Each stage is
+    // compared with its own plan, on its own.
+    var progress = {
+      active: false, compared: false, monthsDone: null, monthsLeft: null, share: null, percent: null,
+      rows: [], behind: null, basis: "", sentence: "", note: "",
+    };
+    var doneText = state.actuals.months;
+    var typedCounts = state.actuals.counts.map(function (value, index) {
+      if (isBlank(value)) return null;
+      var number = toNumber(value);
+      if (number === null || number < 0 || number > MAX_VALUE) {
+        warnings.push("The count so far for " + names[index] + " is not a number of 0 or more, so it is left out.");
+        return null;
+      }
+      return number;
+    });
+    var anyTyped = state.actuals.counts.some(function (value) {
+      return !isBlank(value);
+    });
+    progress.active = doneText !== "" || anyTyped;
+    if (progress.active && doneText === "") {
+      progress.note = "Choose how much of the period is done to compare the counts so far with the plan.";
+    } else if (progress.active) {
+      var done = Number(doneText);
+      var left = months - done;
+      var doneShare = 0;
+      if (months === 1) doneShare = 1;
+      else for (var each = 0; each < done; each++) doneShare += monthly.months[each].share;
+      // Every month done is the whole period, whatever floating point says.
+      if (left === 0) doneShare = 1;
+      progress.compared = true;
+      progress.monthsDone = done;
+      progress.monthsLeft = left;
+      progress.share = doneShare;
+      progress.percent = doneShare * 100;
+      progress.basis =
+        (months === 1 ? "The month is done" : done + " of " + months + " months " + (done === 1 ? "is" : "are") + " done") +
+        (left === 0 ? ", so the whole plan was due by now." : ". " + formatNumber(doneShare * 100) + "% of the period's volume was planned by now" +
+          (monthly.even ? ", with the months split evenly." : ", by the monthly weights."));
+      var worst = null;
+      progress.rows = names.map(function (name, index) {
+        var plan = base.total[index];
+        var plannedExact = plan === null ? null : plan * doneShare;
+        var planned = roundUp(plannedExact);
+        var actual = typedCounts[index];
+        var compare = actual !== null && planned !== null;
+        var gap = compare ? actual - planned : null;
+        var remainingExact = actual === null || plan === null ? null : Math.max(0, plan - actual);
+        var planRest = plan === null ? null : Math.max(0, plan - plannedExact);
+        var row = {
+          name: name,
+          planExact: plan,
+          plan: roundUp(plan),
+          plannedExact: plannedExact,
+          planned: planned,
+          actual: actual,
+          gap: gap,
+          percent: compare && plannedExact > 0 ? (actual / plannedExact) * 100 : null,
+          remainingExact: remainingExact,
+          remaining: roundUp(remainingExact),
+          pacePerMonth: remainingExact === null || left === 0 ? null : roundUpTenth(remainingExact / left),
+          pacePerWeek: remainingExact === null || left === 0 ? null : roundUpTenth(remainingExact / (left * WEEKS_PER_MONTH)),
+          planPerMonth: planRest === null || left === 0 ? null : roundUpTenth(planRest / left),
+          status: !compare ? "" : gap < 0 ? "Behind" : gap > 0 ? "Ahead" : "On plan",
+        };
+        if (row.status === "Behind" && row.percent !== null && (worst === null || row.percent < worst.percent)) {
+          worst = row;
+          progress.behind = index;
+        }
+        return row;
+      });
+      var compared = progress.rows.filter(function (row) {
+        return row.status !== "";
+      });
+      if (!anyTyped) progress.note = "Type a count so far for at least one stage to compare it with the plan.";
+      else if (compared.length === 0) progress.note = "No count so far can be compared with the plan yet. See the notes above.";
+      else if (worst === null) {
+        progress.sentence = "No stage with a count so far is behind its plan to date.";
+      } else {
+        progress.sentence =
+          "Furthest behind is " + worst.name + ": " + formatNumber(worst.actual) + " so far against " + formatCount(worst.planned) + " planned by now, which is " +
+          formatNumber(worst.percent) + "% of the plan to date and " + formatNumber(-worst.gap) + " short." +
+          (left === 0
+            ? " The period is over, " + formatCount(worst.remaining) + " short of the " + formatCount(worst.plan) + " needed."
+            : " To still reach " + formatCount(worst.plan) + " it needs " + formatCount(worst.remaining) + " more, which is " + formatNumber(worst.pacePerMonth, 1) +
+              " a month for the " + (left === 1 ? "1 month" : left + " months") + " left. The plan for " + (left === 1 ? "that month" : "those months") + " was " +
+              formatNumber(worst.planPerMonth, 1) + " a month.");
+      }
+    }
+
     var deals = roundUp(dealsExact);
     var dealsNote = "";
     if (dealsExact !== null) {
@@ -862,6 +1043,7 @@
       whatIf: whatIf,
       monthly: monthly,
       spend: spend,
+      progress: progress,
     };
   }
 
