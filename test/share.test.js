@@ -235,6 +235,7 @@ test("an old link reads into exactly the fields it always held", () => {
     const copy = JSON.parse(JSON.stringify(state));
     delete copy.weights;
     delete copy.cost;
+    delete copy.actuals;
     copy.sources.forEach((source) => delete source.cost);
     return copy;
   };
@@ -374,17 +375,17 @@ test("the well formed versions of those links are read", () => {
 
 test("a decoded link with weights and costs holds only short text, true or false, and lists", () => {
   const decoded = Share.decode(LINK);
-  assert.deepEqual(Object.keys(decoded).sort(), ["cost", "deal", "period", "points", "reps", "sources", "stages", "start", "target", "weights", "whatIf"]);
+  assert.deepEqual(Object.keys(decoded).sort(), ["actuals", "cost", "deal", "period", "points", "reps", "sources", "stages", "start", "target", "weights", "whatIf"]);
   decoded.weights.concat([decoded.cost]).concat(decoded.sources.map((source) => source.cost)).forEach((value) => {
     assert.equal(typeof value, "string");
     assert.match(value, /^(\d{1,15}(\.\d{1,6})?)?$/);
   });
 });
 
-test("the reader knows twelve keys and no others", () => {
+test("the reader knows thirteen keys and no others", () => {
   const source = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "share.js"), "utf8");
   assert.match(source, /var REQUIRED = \["v", "t", "p", "d", "a", "n", "k", "s"\];/);
-  assert.match(source, /var OPTIONAL = \["c", "w", "m", "x"\];/);
+  assert.match(source, /var OPTIONAL = \["c", "w", "m", "x", "r"\];/);
   assert.match(source, /var VERSION = "1";/);
 });
 
@@ -456,6 +457,7 @@ test("every kind of field is looked at, and each is named in words", () => {
   state.whatIf.rates[0] = bad;
   state.weights[2] = bad;
   state.cost = bad;
+  state.actuals.counts[4] = bad;
   assert.deepEqual(Share.check(state).refused, [
     "the revenue target",
     "the average deal size",
@@ -470,6 +472,7 @@ test("every kind of field is looked at, and each is named in words", () => {
     "the what-if Lead to Qualified lead rate",
     "the weight for month 3",
     "the cost",
+    "the Closed won count so far",
   ]);
 });
 
@@ -519,6 +522,7 @@ const fieldKinds = [
   ["what-if rate", (s, v) => (s.whatIf.rates[1] = v), (d) => d.whatIf.rates[1]],
   ["weight", (s, v) => (s.weights[1] = v), (d) => d.weights[1]],
   ["cost", (s, v) => (s.cost = v), (d) => d.cost],
+  ["count so far", (s, v) => (s.actuals.counts[2] = v), (d) => d.actuals.counts[2]],
 ];
 
 test("every number the calculator accepts either makes the round trip or is refused at copy time", () => {
@@ -605,4 +609,121 @@ test("the longest link the page can make is under the length limit and reads bac
     const text = sample.repeat(40).slice(0, 40);
     assert.ok(encodeURIComponent(text).length <= 360, sample);
   }
+});
+
+// The actuals so far: an optional key, added after weights and costs.
+const ACTUALS_LINK = LINK + "&r=1:800/150/30/20/4";
+const withActuals = (months, counts) => Object.assign(example(), { actuals: { months, counts } });
+
+test("the actuals so far travel as one optional key at the end", () => {
+  const state = F.normalize(withActuals("1", ["800", "150", "30", "20", "4"]));
+  assert.equal(Share.encode(state), ACTUALS_LINK);
+  assert.deepEqual(back(state), state);
+  assert.deepEqual(F.compute(Share.decode("#" + ACTUALS_LINK), TODAY), F.compute(state, TODAY));
+});
+
+test("a link with no actuals has no r key, so the example's link is what it was", () => {
+  assert.equal(Share.encode(example()), LINK);
+  assert.doesNotMatch(Share.encode(F.emptyState(TODAY)), /&r=/);
+  assert.equal(Share.encode(F.normalize(withActuals("", ["", "", "", "", ""]))), LINK);
+});
+
+test("months done alone, and counts alone, each make the trip", () => {
+  const months = F.normalize(withActuals("2", []));
+  assert.match(Share.encode(months), /&r=2:\/\/\/\/$/);
+  assert.deepEqual(back(months), months);
+  const counts = F.normalize(withActuals("", ["", "", "0", "", "12.5"]));
+  assert.match(Share.encode(counts), /&r=:\/\/0\/\/12\.5$/);
+  assert.deepEqual(back(counts), counts);
+});
+
+for (const count of [2, 5, 8]) {
+  test(`actuals for a funnel of ${count} stages survive the round trip, in a month, a quarter and a year`, () => {
+    for (const [period, done] of [["month", "1"], ["quarter", "3"], ["year", "12"], ["year", "7"]]) {
+      const stages = Array.from({ length: count }, (unused, index) => ({ name: "S" + index, rate: "50", days: "1" }));
+      const state = F.normalize({
+        target: "1000", deal: "10", period, start: "2027-01-01", points: "5", stages,
+        actuals: { months: done, counts: stages.map((stage, index) => String(index * 3)) },
+      });
+      assert.deepEqual(back(state), state);
+      assert.equal(back(state).actuals.months, done);
+    }
+  });
+}
+
+test("a link made before the actuals existed reads with none, and writes out as it was", () => {
+  for (const link of [OLD_LINK, LINK, SMALL]) {
+    const decoded = Share.decode(link);
+    assert.equal(decoded.actuals.months, "");
+    assert.deepEqual(decoded.actuals.counts, decoded.stages.map(() => ""));
+    assert.equal(Share.encode(F.normalize(decoded)), link);
+    assert.equal(F.compute(decoded, TODAY).progress.active, false);
+  }
+});
+
+test("an old link gives the same results as the same inputs typed in", () => {
+  const typed = example();
+  delete typed.actuals;
+  assert.deepEqual(F.compute(Share.decode(LINK), TODAY), F.compute(typed, TODAY));
+  const older = F.normalize(Object.assign(example(), { weights: [], cost: "" }));
+  older.sources.forEach((source) => (source.cost = ""));
+  assert.deepEqual(F.compute(Share.decode(OLD_LINK), TODAY), F.compute(older, TODAY));
+});
+
+const QUARTER_LINK = "v=1&t=100&p=quarter&d=&a=10&n=&k=5&s=A:50:,B::";
+for (const [name, fragment] of [
+  ["actuals with no colon", QUARTER_LINK + "&r=1"],
+  ["actuals with two colons", QUARTER_LINK + "&r=1:5/5:"],
+  ["too few counts", QUARTER_LINK + "&r=1:5"],
+  ["too many counts", QUARTER_LINK + "&r=1:5/5/5"],
+  ["a month that is 0", QUARTER_LINK + "&r=0:5/5"],
+  ["a fourth month of a quarter", QUARTER_LINK + "&r=4:5/5"],
+  ["a second month of a one month period", SMALL + "&r=2:5/5"],
+  ["a thirteenth month of a year", QUARTER_LINK.replace("p=quarter", "p=year") + "&r=13:5/5"],
+  ["a month with a leading zero", QUARTER_LINK + "&r=01:5/5"],
+  ["a month with a decimal", QUARTER_LINK + "&r=1.5:5/5"],
+  ["a month of three digits", QUARTER_LINK + "&r=100:5/5"],
+  ["a month that is a word", QUARTER_LINK + "&r=one:5/5"],
+  ["a negative count", QUARTER_LINK + "&r=1:-5/5"],
+  ["a count in exponent form", QUARTER_LINK + "&r=1:1e5/5"],
+  ["a count that is markup", QUARTER_LINK + "&r=1:<img src=x onerror=alert(1)>/5"],
+  ["a count that is a formula", QUARTER_LINK + "&r=1:=1+1/5"],
+  ["a count of 16 digits", QUARTER_LINK + "&r=1:" + "9".repeat(16) + "/5"],
+  ["the actuals given twice", QUARTER_LINK + "&r=1:5/5&r=1:5/5"],
+  ["a prototype key next to the actuals", QUARTER_LINK + "&r=1:5/5&__proto__=1"],
+]) {
+  test(`a link with ${name} is ignored whole`, () => {
+    assert.equal(Share.decode(fragment), null);
+    assert.equal(Share.decode("#" + fragment), null);
+  });
+}
+
+test("the well formed versions of those actuals are read", () => {
+  assert.deepEqual(Share.decode(QUARTER_LINK + "&r=1:5/5").actuals, { months: "1", counts: ["5", "5"] });
+  assert.deepEqual(Share.decode(QUARTER_LINK + "&r=3:/").actuals, { months: "3", counts: ["", ""] });
+  assert.deepEqual(Share.decode(QUARTER_LINK + "&r=:0.5/").actuals, { months: "", counts: ["0.5", ""] });
+  assert.deepEqual(Share.decode(SMALL + "&r=1:/7").actuals, { months: "1", counts: ["", "7"] });
+  // The key is read wherever it comes among the optional ones.
+  assert.deepEqual(Share.decode(QUARTER_LINK + "&r=2:1/2&m=1/2/3").actuals, { months: "2", counts: ["1", "2"] });
+});
+
+test("months done that do not fit are never written, and odd counts are carried or refused like any number", () => {
+  assert.doesNotMatch(Share.encode(withActuals("4", [])), /&r=/);
+  assert.doesNotMatch(Share.encode(withActuals("<b>", [])), /&r=|<b>/);
+  assert.match(Share.encode(withActuals("1", [".5", "7.", "33.3333333", "", ""])), /&r=1:0\.5\/7\/33\.333333\/\/$/);
+  const check = Share.check(F.normalize(withActuals("1", ["-5", "", "33.3333333", "", "1e3"])));
+  assert.deepEqual(check.refused, ["the Lead count so far", "the Closed won count so far"]);
+  assert.deepEqual(check.rounded, ["the Meeting count so far"]);
+});
+
+test("the longest link with actuals in every place is still under the length limit", () => {
+  const state = longest();
+  const full = "9".repeat(15) + "." + "9".repeat(6);
+  state.actuals = { months: "12", counts: Array(F.MAX_STAGES).fill(full) };
+  const encoded = Share.encode(F.normalize(state));
+  assert.match(encoded, /&r=12:9/);
+  assert.ok(encoded.length + 1 <= Share.MAX_LENGTH, String(encoded.length));
+  assert.ok(Share.MAX_LENGTH - encoded.length < 300, String(encoded.length));
+  assert.deepEqual(F.normalize(Share.decode("#" + encoded)), F.normalize(state));
+  assert.equal(Share.check(F.normalize(state)).tooLong, false);
 });

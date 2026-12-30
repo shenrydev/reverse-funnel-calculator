@@ -18,7 +18,11 @@
 //   x=40:/60/           cost at the top of the funnel, overall:source/source/...
 //                       with one place for each source (optional, added after
 //                       the first release)
-// A link made before m and x existed has neither, and reads as it always did.
+//   r=1:900/140//25/5   actuals so far, months done:count/count/... with one
+//                       place for each stage (optional, added with the
+//                       actuals so far)
+// A link made before m, x and r existed has none of them, and reads as it
+// always did.
 // A number is plain digits with an optional decimal part, at most 15 digits
 // before the point and 6 after. A name is percent encoded. Anything that is
 // not exactly this is ignored whole.
@@ -45,7 +49,8 @@
   var PERIOD = /^(month|quarter|year)$/;
   var MONTHS = { month: 1, quarter: 3, year: 12 };
   var REQUIRED = ["v", "t", "p", "d", "a", "n", "k", "s"];
-  var OPTIONAL = ["c", "w", "m", "x"];
+  var OPTIONAL = ["c", "w", "m", "x", "r"];
+  var DONE = /^(\d{1,2})?$/;
 
   // What a number field can hold that funnel.js reads as a number, without a
   // sign: "12", "12.", "12.5" or ".5".
@@ -136,6 +141,14 @@
     return typeof value === "string" && PERIOD.test(value) ? value : "quarter";
   }
 
+  // How many months of the period are done: 1 to the months in the period, or blank.
+  function monthsDone(value, months) {
+    var text = typeof value === "number" && isFinite(value) ? String(value) : typeof value === "string" ? value.trim() : "";
+    if (!/^\d{1,2}$/.test(text)) return "";
+    var count = Number(text);
+    return count >= 1 && count <= months ? String(count) : "";
+  }
+
   // `state` is the set of inputs in the shape funnel.js normalize() returns.
   function encode(state) {
     var stages = state.stages;
@@ -169,6 +182,11 @@
       return number(source.cost);
     }).join("/");
     if (number(state.cost) !== "" || /\d/.test(costs)) parts.push("x=" + number(state.cost) + ":" + costs);
+    // The actuals so far, only when a month is chosen or a count is typed.
+    var actuals = state.actuals || {};
+    var done = monthsDone(actuals.months, months);
+    var counts = rates(actuals.counts, stages.length);
+    if (done !== "" || /\d/.test(counts)) parts.push("r=" + done + ":" + counts);
     return parts.join("&");
   }
 
@@ -218,6 +236,10 @@
     var months = MONTHS[period(state.period)];
     for (var m = 0; m < months && months > 1; m++) look(Array.isArray(state.weights) ? state.weights[m] : "", "the weight for month " + (m + 1));
     look(state.cost, "the cost");
+    var actuals = state.actuals || {};
+    stages.forEach(function (stage, index) {
+      look(Array.isArray(actuals.counts) ? actuals.counts[index] : "", "the " + stageName(index) + " count so far");
+    });
     // The "#" in front counts towards the length the reader allows.
     return { refused: refused, rounded: rounded, tooLong: encode(state).length + 1 > MAX_LENGTH };
   }
@@ -323,6 +345,19 @@
       }
     }
 
+    // Actuals so far: the months done, which must fit the period, then one
+    // place for each stage.
+    var actuals = { months: "", counts: [] };
+    for (var a = 0; a < stages.length; a++) actuals.counts.push("");
+    if ("r" in found) {
+      var pieces = found.r.split(":");
+      if (pieces.length !== 2 || !DONE.test(pieces[0])) return null;
+      if (pieces[0] !== "" && monthsDone(pieces[0], months) !== pieces[0]) return null;
+      var counts = readRates(pieces[1], stages.length);
+      if (counts === null) return null;
+      actuals = { months: pieces[0], counts: counts };
+    }
+
     return {
       target: found.t,
       period: found.p,
@@ -335,6 +370,7 @@
       whatIf: whatIf,
       weights: weights,
       cost: cost,
+      actuals: actuals,
     };
   }
 
