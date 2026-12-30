@@ -995,11 +995,18 @@ test("changing the period rebuilds the weight fields: twelve for a year, none fo
   page.click("load-example");
   page.type("period", "year");
   assert.equal(page.get("weights").children.length, 12);
-  assert.deepEqual([0, 1, 2, 3, 11].map((index) => page.get("weight-" + index).value), ["20", "30", "50", "", ""]);
+  // The quarter's weights are not kept by position: every month starts blank.
+  assert.deepEqual([0, 1, 2, 3, 11].map((index) => page.get("weight-" + index).value), ["", "", "", "", ""]);
+  assert.equal(page.text("start-status"), "The period changed, so the monthly weights were cleared.");
   assert.equal(page.text("weight-label-11"), "Weight for Dec 2027");
   assert.equal(page.rows("month-rows").length, 13);
-  assert.deepEqual(page.rows("month-rows")[3].slice(0, 3), ["Apr 2027", "0%", "0"]);
-  assert.match(page.get("warnings").children.slice(-1)[0].textContent, /^Apr 2027, May 2027, .* and Dec 2027 have no weight, so they count as 0/);
+  assert.equal(page.text("month-note"), "No weights are set, so each of the 12 months gets an even share.");
+  assert.deepEqual(page.rows("month-rows")[0].slice(0, 3), ["Jan 2027", "8.33%", "379"]);
+  assert.deepEqual(page.rows("month-rows")[3].slice(0, 3), ["Apr 2027", "8.33%", "379"]);
+  page.get("warnings").children.forEach((item) => assert.doesNotMatch(item.textContent, /no weight/));
+  // Weights typed for the year are used, and cleared again by the next change.
+  page.type("weight-3", "7");
+  assert.deepEqual(page.rows("month-rows")[3].slice(0, 3), ["Apr 2027", "100%", "4,546"]);
   page.type("period", "month");
   assert.equal(page.get("weights").children.length, 0);
   assert.equal(page.get("weights-none").hidden, false);
@@ -1013,6 +1020,29 @@ test("changing the period rebuilds the weight fields: twelve for a year, none fo
   assert.equal(page.get("month-block").hidden, false);
   assert.equal(page.text("month-note"), "No weights are set, so each of the 3 months gets an even share.");
   assert.equal(page.rows("month-rows")[0][1], "33.33%");
+});
+
+test("weights are cleared when the period changes, and kept by everything else", () => {
+  const page = openPage();
+  page.click("load-example");
+  // Typing elsewhere, and changing the start date, leaves the weights alone.
+  page.type("target", "600000");
+  page.type("start", "2027-04-01");
+  assert.deepEqual([0, 1, 2].map((index) => page.get("weight-" + index).value), ["20", "30", "50"]);
+  assert.notEqual(page.text("start-status"), "The period changed, so the monthly weights were cleared.");
+  page.type("period", "year");
+  assert.deepEqual(Array.from({ length: 12 }, (unused, index) => page.get("weight-" + index).value), Array(12).fill(""));
+  // Going straight back does not bring them back either.
+  page.type("period", "quarter");
+  assert.deepEqual([0, 1, 2].map((index) => page.get("weight-" + index).value), ["", "", ""]);
+  // With no weights to lose there is nothing to say.
+  const plain = openPage();
+  plain.type("period", "year");
+  assert.equal(plain.text("start-status"), "");
+  // A link sets its own period and its own weights, and they are kept.
+  const opened = openPage("#v=1&t=1200&p=year&d=2027-01-01&a=10&n=&k=5&s=A:50:,B::&m=1/2/3/4/5/6/7/8/9/10/11/12");
+  assert.equal(opened.get("weight-11").value, "12");
+  assert.equal(opened.text("start-status"), "Numbers loaded from the link.");
 });
 
 test("typing a weight shows the by month table, and odd weights are explained", () => {

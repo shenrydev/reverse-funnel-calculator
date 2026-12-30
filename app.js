@@ -17,6 +17,8 @@
   var sourceCount = 0;
   // How many monthly weight fields the page holds: 0, 3 or 12.
   var weightCount = 0;
+  // The period the weight fields were built for.
+  var weightPeriod = "";
   var lastResult = null;
 
   function byId(id) {
@@ -172,6 +174,7 @@
     var box = byId("weights");
     empty(box);
     weightCount = state.weights.length;
+    weightPeriod = state.period;
     for (var month = 0; month < weightCount; month++) {
       box.appendChild(field("", numberInput("weight-" + month, state.weights[month]), "weight-label-" + month));
     }
@@ -331,8 +334,16 @@
   // Works everything out from what is typed and redraws the results.
   function render() {
     var state = readForm();
-    // A new period has a different number of months to weight.
-    if (state.weights.length !== weightCount) buildWeights(state);
+    // A new period has different months, so a weight typed for the old one
+    // means nothing in it. The weights are cleared, never kept by position.
+    if (state.period !== weightPeriod) {
+      var hadWeights = state.weights.join("") !== "";
+      state.weights = state.weights.map(function () {
+        return "";
+      });
+      buildWeights(state);
+      if (hadWeights) setStatus("start-status", "The period changed, so the monthly weights were cleared.");
+    }
     refreshLabels(state);
     var result = Calc.compute(state, todayIso());
     lastResult = result;
