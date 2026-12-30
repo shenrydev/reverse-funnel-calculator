@@ -561,3 +561,48 @@ test("every number the calculator accepts either makes the round trip or is refu
   assert.ok(carried > 100, String(carried));
   assert.ok(refused > 100, String(refused));
 });
+
+// The longest link the page can make. A name holds 40 characters, and a
+// character of three bytes takes 9 characters in a link. A number holds 15
+// digits, a point and 6 decimals.
+function longest() {
+  const name = "\u5546".repeat(F.MAX_NAME);
+  const full = "9".repeat(15) + "." + "9".repeat(6);
+  const steps = F.MAX_STAGES - 1;
+  return F.normalize({
+    target: full, period: "year", start: "2027-01-01", deal: full, reps: full, points: full,
+    stages: Array.from({ length: F.MAX_STAGES }, () => ({ name, rate: full, days: full })),
+    sources: Array.from({ length: F.MAX_SOURCES }, () => ({ name, share: full, own: true, rates: Array(steps).fill(full), cost: full })),
+    whatIf: { deal: full, rates: Array(steps).fill(full) },
+    weights: Array(12).fill(full),
+    cost: full,
+  });
+}
+
+test("eight stages and four sources with names of 40 three byte characters make a link that opens", () => {
+  const name = "\u5546".repeat(40);
+  const state = F.normalize({
+    target: "500000", period: "quarter", start: "2027-01-01", deal: "18000", points: "5",
+    stages: Array.from({ length: 8 }, (unused, index) => ({ name, rate: index < 7 ? "50" : "", days: "" })),
+    sources: Array.from({ length: 4 }, () => ({ name, share: "25", own: false, rates: [] })),
+  });
+  const encoded = Share.encode(state);
+  assert.ok(encoded.length > 4000, String(encoded.length));
+  assert.deepEqual(F.normalize(Share.decode("#" + encoded)), state);
+  assert.equal(Share.check(state).tooLong, false);
+});
+
+test("the longest link the page can make is under the length limit and reads back whole", () => {
+  const state = longest();
+  const encoded = Share.encode(state);
+  assert.ok(encoded.length + 1 <= Share.MAX_LENGTH, String(encoded.length));
+  // The limit is the worst case with a little room, not a guess far above it.
+  assert.ok(Share.MAX_LENGTH - encoded.length < 500, String(encoded.length));
+  assert.deepEqual(F.normalize(Share.decode("#" + encoded)), state);
+  assert.deepEqual(Share.check(state), { refused: [], rounded: [], tooLong: false });
+  // No name can take more room than these do.
+  for (const sample of ["x", "\u00e9", "\u5546", "\ud83d\ude00", "%", " "]) {
+    const text = sample.repeat(40).slice(0, 40);
+    assert.ok(encodeURIComponent(text).length <= 360, sample);
+  }
+});

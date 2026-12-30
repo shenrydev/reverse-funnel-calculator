@@ -30,8 +30,11 @@
   "use strict";
 
   var VERSION = "1";
-  // A fragment longer than this is not even looked at.
-  var MAX_LENGTH = 4000;
+  // A fragment longer than this is not even looked at. It is above the
+  // longest link the page itself can make: the most stages and sources, every
+  // name at full length in characters that each take 9 in a link, and every
+  // number at full length. A test builds that link and reads it back.
+  var MAX_LENGTH = 6500;
   var MIN_STAGES = 2;
   var MAX_STAGES = 8;
   var MAX_SOURCES = 4;
