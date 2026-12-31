@@ -333,7 +333,7 @@ Needs Node 20 or newer. No install step.
 node --test
 ```
 
-There are 816 tests. They run on Linux and Windows on every push.
+There are 817 tests. They run on Linux and Windows on every push.
 
 ## Files
 
