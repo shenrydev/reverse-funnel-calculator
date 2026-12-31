@@ -1875,7 +1875,7 @@ test("the README lists the other tools in the series and leaves this one out", (
   const start = readme.indexOf("## More free GTM tools");
   const table = readme.slice(start, readme.indexOf("## Contributing"));
   const rows = table.split("\n").filter((line) => /^\| \[/.test(line));
-  assert.equal(rows.length, 16);
+  assert.equal(rows.length, 17);
   rows.forEach((row) => {
     assert.match(row, /^\| \[[^\]]+\]\(https:\/\/seankhenry\.com\/tools\/[a-z-]+\) \| [^|]+ \| \[Source\]\(https:\/\/github\.com\/shenrydev\/[A-Za-z-]+\) \|$/);
   });
@@ -1901,6 +1901,7 @@ test("the README lists the other tools in the series and leaves this one out", (
     ["Call Transcript to CRM Notes", "call-transcript-to-crm-notes", "call-transcript-to-crm-notes"],
     ["Sales Capacity Planner", "sales-capacity-planner", "sales-capacity-planner"],
     ["CAC Payback and LTV Calculator", "cac-payback-ltv-calculator", "cac-payback-ltv-calculator"],
+    ["Sales Commission Calculator", "sales-commission-calculator", "sales-commission-calculator"],
   ]) {
     const row = rows.find((line) => line.startsWith(`| [${name}](https://seankhenry.com/tools/${page}) |`));
     assert.ok(row, name);
