@@ -15,12 +15,18 @@
     "Every figure is worked out at full precision. Counts are rounded up to a whole number only when shown, and each count is rounded up on its own, so multiplying two shown counts can be off by one. Per month, per week and per rep figures are rounded up to one decimal. A change is the difference between two shown counts.";
 
   var MONTH_NOTE =
-    "Each month gets its share of every stage's count, rounded up on its own, so a column can add up to a little more than its total. The weights do not move the create by dates, which are for the period as a whole. Read this as a split of the volume, not as a calendar of when to create it.";
+    "Each month gets its share of every stage's count, rounded up on its own, so a column can add up to a little more than its total. This is a flat split of the volume: every stage gets the same share in the same month. It is not when to create it. The creation calendar is the table that moves each stage earlier by its days.";
   var SPEND_NOTE =
     "Spend is the exact count needed at the top of the funnel times the cost typed in. It is arithmetic from your own cost. It is not a budget, a quote or a forecast of what that volume will cost.";
 
   var PROGRESS_NOTE =
     "Each stage is compared with its own plan to date: its count for the whole period times the share of the period that is done. Still needed is the stage's whole count minus its count so far. It takes no credit for a later stage being ahead, and a later stage can be behind only because its volume has not had time to arrive. This is arithmetic from the counts typed in, not a forecast of where the period will end.";
+  var PIPELINE_NOTE =
+    "An open count at a stage is taken off that stage. An open count at a later stage has already passed this one, so it is carried back at the plan's rate between the two stages and taken off as well. Open pipeline is carried forward at the same rates as new volume, and it is not checked against anything. This is arithmetic from the counts typed in, not a forecast of what will close.";
+  var CALENDAR_NOTE =
+    "Each cell is the count to create in that calendar month, rounded up on its own, so a column can add up to a little more than its total. Every unit is taken to need exactly the days typed for each step, and deals to close evenly across the days of a month. Calendar days are counted, not working days.";
+  var CAPACITY_NOTE =
+    "The maximum is the one you typed. The page has none of its own and does not say what a rep should handle. A calendar month is taken as 52 / 12 weeks, and the volume is divided evenly across the reps, with no ramp, territories or time off.";
   var SOURCE_NOTE =
     "Each source is worked back on its own from its share of the revenue target, with the main rates or its own. Each source's count is rounded up on its own, so a row can add up to one or two more than the total. The total is rounded up from the exact sum.";
 
@@ -207,6 +213,58 @@
     return { headers: headers, rows: rows };
   }
 
+  // Open pipeline: one row for each stage, with what is open, what it
+  // should become, and what still has to be created.
+  function pipelineTable(result, format) {
+    var last = result.pipeline.last;
+    var rows = result.pipeline.rows.map(function (item, index) {
+      var won = index === result.pipeline.rows.length - 1;
+      return [
+        item.name,
+        format.formatCount(item.plan),
+        won ? "" : plain(format, item.open).replace("Not set", ""),
+        won || item.rateToWon === null ? "" : format.formatRate(item.rateToWon),
+        won || item.open === null ? "" : money(format, item.becomes),
+        won || item.counted === null ? "" : format.formatNumber(item.counted),
+        format.formatCount(item.still),
+      ];
+    });
+    return {
+      headers: ["Stage", "Plan needs", "Open now", "Rate from here to " + last, "Should become " + last, "Open here or later, counted here", "Still to create"],
+      rows: rows,
+    };
+  }
+
+  // The creation calendar: one row for each calendar month, one column for
+  // each stage. The last cell of each row says when the month is before the
+  // period or already over.
+  function calendarTable(result, format) {
+    var calendar = result.calendar;
+    var headers = ["Create in"].concat(result.stages.map(function (stage) {
+      return stage.name;
+    })).concat(["Note"]);
+    var rows = calendar.rows.map(function (item) {
+      return [item.label].concat(item.counts.map(format.formatCount)).concat([item.note]);
+    });
+    if (calendar.before) rows.push(["Before the period starts"].concat(calendar.before.counts.map(format.formatCount)).concat([""]));
+    rows.push([calendar.afterOpen ? "Still to create" : "Whole plan"].concat(calendar.total.counts.map(format.formatCount)).concat([""]));
+    return { headers: headers, rows: rows, totals: calendar.before ? 2 : 1 };
+  }
+
+  // The capacity check by calendar month, for the stage that is checked.
+  function capacityTable(result, format) {
+    var capacity = result.capacity;
+    var withMax = capacity.max !== null;
+    var headers = ["Create in", capacity.name, "For each rep each week"];
+    if (withMax) headers.push("Against the maximum of " + format.formatNumber(capacity.max));
+    var rows = capacity.months.map(function (item) {
+      var cells = [item.label, format.formatCount(item.count), item.perRepWeek === null ? "" : format.formatNumber(item.perRepWeek, 1)];
+      if (withMax) cells.push(item.over === null ? "" : item.over ? "Over by " + format.formatNumber(item.by, 1) : "Within");
+      return cells;
+    });
+    return { headers: headers, rows: rows };
+  }
+
   function row(cells) {
     return "| " + cells.join(" | ") + " |";
   }
@@ -324,6 +382,53 @@
         });
       })));
       lines.push("", MONTH_NOTE);
+    }
+
+    if (result.pipeline.active) {
+      lines.push("", "### Open pipeline already in hand", "");
+      if (!result.pipeline.usable) lines.push(esc(result.pipeline.note));
+      else {
+        lines.push(esc(result.pipeline.sentence || result.pipeline.note), "");
+        lines = lines.concat(escapedTable(pipelineTable(result, format)));
+        if (result.pipeline.lines.length > 0) {
+          lines.push("", "The arithmetic, at full precision:", "");
+          result.pipeline.lines.forEach(function (line) {
+            lines.push("- " + esc(line));
+          });
+        }
+        if (result.pipeline.notes.length > 0) {
+          lines.push("");
+          result.pipeline.notes.forEach(function (note) {
+            lines.push("- " + esc(note));
+          });
+        }
+        lines.push("", PIPELINE_NOTE);
+      }
+    }
+
+    if (result.calendar.show) {
+      lines.push("", "### Creation calendar", "", esc(result.calendar.note), "");
+      lines = lines.concat(escapedTable(calendarTable(result, format)));
+      if (result.calendar.sentences.length > 0) {
+        lines.push("");
+        result.calendar.sentences.forEach(function (sentence) {
+          lines.push("- " + esc(sentence));
+        });
+      }
+      lines.push("", CALENDAR_NOTE);
+    }
+
+    if (result.capacity.active) {
+      lines.push("", "### Capacity check", "");
+      if (!result.capacity.compared) lines.push(esc(result.capacity.note));
+      else {
+        lines.push(esc(result.capacity.sentence), "", esc(result.capacity.basis));
+        if (result.capacity.months.length > 0) {
+          lines.push("", esc(result.capacity.monthSentence), "");
+          lines = lines.concat(escapedTable(capacityTable(result, format)));
+        }
+        lines.push("", CAPACITY_NOTE);
+      }
     }
 
     if (result.spend.active) {
@@ -483,6 +588,42 @@
         ]);
       });
     }
+    // Three more optional blocks, always after everything that was there
+    // before them: the open pipeline, the creation calendar and the capacity
+    // check.
+    if (result.pipeline.usable) {
+      var won = result.pipeline.last;
+      rows.push([], [
+        "Open pipeline", "Plan needs (exact)", "Open now", "Rate from here to " + won + " %", "Should become " + won,
+        "Open here or later, counted here", "Still to create (exact)", "Still to create (rounded up)",
+      ]);
+      result.pipeline.rows.forEach(function (item) {
+        rows.push([item.name, blank(item.planExact), blank(item.open), blank(item.rateToWon), blank(item.becomes), blank(item.counted), blank(item.stillExact), blank(item.still)]);
+      });
+    }
+    if (result.calendar.show) {
+      var calendarHeaders = ["Creation calendar"];
+      result.stages.forEach(function (stage) {
+        calendarHeaders.push(stage.name + " to create (exact)");
+      });
+      calendarHeaders.push("Calendar note");
+      rows.push([], calendarHeaders);
+      result.calendar.rows.forEach(function (item) {
+        rows.push([item.label].concat(item.exact.map(blank)).concat([item.note]));
+      });
+      rows.push([result.calendar.afterOpen ? "Still to create" : "Whole plan"].concat(result.calendar.total.exact.map(blank)).concat([""]));
+    }
+    if (result.capacity.compared) {
+      var checked = result.capacity;
+      rows.push([], ["Capacity check", checked.name + " to create (exact)", "For each rep each week (exact)", "Maximum typed", "Over the maximum", "Over by"]);
+      var capacityRow = function (label, exact, each, over, by) {
+        rows.push([label, blank(exact), blank(each), blank(checked.max), over === null ? "" : over ? "Yes" : "No", blank(by)]);
+      };
+      capacityRow("Whole " + result.period.name, checked.exact, checked.perRepWeekExact, checked.over, checked.by);
+      checked.months.forEach(function (item) {
+        capacityRow(item.label, item.exact, item.perRepWeekExact, item.over, item.by);
+      });
+    }
     // Every row is as wide as the widest, so the file is a clean grid.
     var width = rows.reduce(function (most, cells) {
       return Math.max(most, cells.length);
@@ -502,6 +643,12 @@
     SPEND_NOTE: SPEND_NOTE,
     PROGRESS_NOTE: PROGRESS_NOTE,
     SOURCE_NOTE: SOURCE_NOTE,
+    PIPELINE_NOTE: PIPELINE_NOTE,
+    CALENDAR_NOTE: CALENDAR_NOTE,
+    CAPACITY_NOTE: CAPACITY_NOTE,
+    pipelineTable: pipelineTable,
+    calendarTable: calendarTable,
+    capacityTable: capacityTable,
     sourceTable: sourceTable,
     sourceRatesTable: sourceRatesTable,
     progressTable: progressTable,

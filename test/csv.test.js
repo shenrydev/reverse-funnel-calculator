@@ -7,7 +7,17 @@ const Report = require("../report.js");
 const F = require("../funnel.js");
 
 const TODAY = "2026-12-28";
-const rowsFor = (state) => Report.buildCsvRows(F.compute(state, TODAY));
+const allRowsFor = (state) => Report.buildCsvRows(F.compute(state, TODAY));
+// The blocks for the open pipeline, the creation calendar and the capacity
+// check always come last. The rows above them are the file as it was before
+// those blocks existed, and the older tests below read only that part, so
+// they prove it has not moved.
+const NEWER = ["Open pipeline", "Creation calendar", "Capacity check"];
+const olderPart = (rows) => {
+  const at = rows.findIndex((row) => NEWER.includes(row[0]));
+  return at < 0 ? rows : rows.slice(0, at - 1);
+};
+const rowsFor = (state) => olderPart(allRowsFor(state));
 const exampleRows = () => rowsFor(F.example(TODAY));
 
 for (const start of ["=", "+", "-", "@", "\t", "\r"]) {
@@ -371,3 +381,100 @@ for (const name of ['=HYPERLINK("http://bad.example","x")', "+15550100", "-Lead"
     }));
   });
 }
+
+// The three newest blocks: the open pipeline, the creation calendar and the
+// capacity check. They always follow everything that was there before.
+
+const blockAt = (rows, title) => rows.findIndex((row) => row[0] === title);
+const FULL = () => Object.assign(F.example(TODAY), { open: ["200", "50", "30", "10"], capacity: { stage: "2", max: "3" } });
+
+test("the file as it was is still there, unchanged, above the new blocks", () => {
+  const all = allRowsFor(F.example(TODAY));
+  const older = exampleRows();
+  assert.equal(older.length, 24);
+  assert.deepEqual(all.slice(0, 24), older);
+  assert.deepEqual(all[24], new Array(16).fill(""));
+  assert.equal(all[25][0], "Creation calendar");
+  assert.equal(all.length, 34);
+  // The fixed columns have not moved or grown.
+  assert.deepEqual(all[0].slice(0, 11), Report.CSV_HEADERS);
+  all.forEach((row) => assert.equal(row.length, 16));
+  const withActuals = allRowsFor(Object.assign(F.example(TODAY), { actuals: SO_FAR }));
+  assert.equal(blockAt(withActuals, "Actuals so far"), 25);
+  assert.equal(blockAt(withActuals, "Creation calendar"), 32);
+});
+
+test("the calendar block: one row for each calendar month with exact figures, then the total", () => {
+  const all = allRowsFor(F.example(TODAY));
+  const at = blockAt(all, "Creation calendar");
+  assert.deepEqual(all[at].slice(0, 7), [
+    "Creation calendar", "Lead to create (exact)", "Qualified lead to create (exact)", "Meeting to create (exact)", "Opportunity to create (exact)", "Closed won to create (exact)", "Calendar note",
+  ]);
+  assert.deepEqual(all.slice(at + 1).map((row) => row[0]), ["Sep 2026", "Oct 2026", "Nov 2026", "Dec 2026", "Jan 2027", "Feb 2027", "Mar 2027", "Whole plan"]);
+  assert.equal(all[at + 1][6], "Already over, and before the period starts");
+  assert.equal(typeof all[at + 1][1], "number");
+  // The months add up to the total row.
+  for (let column = 1; column <= 5; column++) {
+    const sum = all.slice(at + 1, at + 8).reduce((total, row) => total + row[column], 0);
+    assert.ok(Math.abs(sum - all[at + 8][column]) < 1e-6);
+  }
+  assert.ok(Math.abs(all[at + 8][1] - 4545.454545454545) < 1e-9);
+});
+
+test("the open pipeline block and the capacity block follow when they are used", () => {
+  const all = allRowsFor(FULL());
+  const open = blockAt(all, "Open pipeline");
+  const calendar = blockAt(all, "Creation calendar");
+  const capacity = blockAt(all, "Capacity check");
+  assert.ok(open === 25 && calendar > open && capacity > calendar);
+  assert.deepEqual(all[open].slice(0, 8), [
+    "Open pipeline", "Plan needs (exact)", "Open now", "Rate from here to Closed won %", "Should become Closed won", "Open here or later, counted here",
+    "Still to create (exact)", "Still to create (rounded up)",
+  ]);
+  assert.deepEqual(all.slice(open + 1, open + 6).map((row) => [row[0], row[2], row[7]]), [
+    ["Lead", 200, 3156], ["Qualified lead", 50, 532], ["Meeting", 30, 211], ["Opportunity", 10, 121], ["Closed won", "", 28],
+  ]);
+  assert.equal(all[calendar + 8][0], "Still to create");
+  assert.deepEqual(all[capacity].slice(0, 6), ["Capacity check", "Meeting to create (exact)", "For each rep each week (exact)", "Maximum typed", "Over the maximum", "Over by"]);
+  assert.equal(all[capacity + 1][0], "Whole quarter");
+  assert.deepEqual(all[capacity + 1].slice(3, 6), [3, "Yes", 1.1]);
+  assert.deepEqual(all.slice(capacity + 2).map((row) => [row[0], row[4], row[5]]), [
+    ["Sep 2026", "No", ""], ["Oct 2026", "No", ""], ["Nov 2026", "Yes", 0.4], ["Dec 2026", "Yes", 2.5], ["Jan 2027", "No", ""], ["Feb 2027", "No", ""], ["Mar 2027", "No", ""],
+  ]);
+  all.forEach((row) => assert.equal(row.length, 16));
+  assert.doesNotMatch(Csv.serialize(all), /NaN|null|undefined|Infinity/);
+});
+
+test("the new blocks are left out when there is nothing to put in them", () => {
+  const noStart = allRowsFor(Object.assign(FULL(), { start: "", open: ["abc", "", "", ""], capacity: { stage: "", max: "3" } }));
+  ["Open pipeline", "Creation calendar", "Capacity check"].forEach((title) => assert.equal(blockAt(noStart, title), -1, title));
+  assert.equal(noStart.length, 24);
+  const noMax = allRowsFor(Object.assign(F.example(TODAY), { capacity: { stage: "2", max: "" } }));
+  const capacity = blockAt(noMax, "Capacity check");
+  assert.deepEqual(noMax[capacity + 1].slice(3, 6), ["", "", ""]);
+  assert.doesNotMatch(Csv.serialize(noMax), /NaN|null|undefined|Infinity/);
+});
+
+test("a stage name that is a formula is made safe in every new block, header and row", () => {
+  const state = FULL();
+  state.stages[2].name = '=HYPERLINK("http://bad.example","x")';
+  state.stages[0].name = "+SUM(A1:A9)";
+  const all = allRowsFor(state);
+  const text = Csv.serialize(all.slice(blockAt(all, "Open pipeline")));
+  text.split("\r\n").forEach((line) => {
+    assert.doesNotMatch(line, /^[=+\-@]/, line);
+    assert.doesNotMatch(line, /,[=+@]/, line);
+    assert.doesNotMatch(line, /,"[=+@]/, line);
+  });
+  assert.ok(text.includes('"\'=HYPERLINK(""http://bad.example"",""x"") to create (exact)"'));
+  assert.ok(text.includes("\r\n'+SUM(A1:A9),"));
+});
+
+test("a calendar with the earliest months added up in one row is written the same way", () => {
+  const state = F.example(TODAY);
+  state.stages[0].days = "3650";
+  const all = allRowsFor(state);
+  const at = blockAt(all, "Creation calendar");
+  assert.equal(all[at + 1][0], "Before Apr 2024");
+  assert.equal(all.length - at - 2, F.MAX_CALENDAR_MONTHS + 1);
+});

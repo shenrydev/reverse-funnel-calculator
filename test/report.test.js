@@ -127,7 +127,7 @@ test("the example's what-if table, and the summary ends with the rounding rule",
 
 test("the example's sections come in a fixed order", () => {
   const titles = exampleText().split("\n").filter((line) => line.startsWith("### "));
-  assert.deepEqual(titles, ["### Warnings", "### Needed at each stage", "### Create by dates", "### By source", "### Each source's own funnel", "### By month", "### Spend needed", "### Sensitivity", "### What if"]);
+  assert.deepEqual(titles, ["### Warnings", "### Needed at each stage", "### Create by dates", "### By source", "### Each source's own funnel", "### By month", "### Creation calendar", "### Spend needed", "### Sensitivity", "### What if"]);
 });
 
 test("every table row in the example has the same number of cells as its header", () => {
@@ -313,7 +313,7 @@ test("with no weights and no cost the summary has neither section, as before", (
   const text = summary(state);
   assert.doesNotMatch(text, /### By month|### Spend needed|Spend|weight/);
   const titles = text.split("\n").filter((line) => line.startsWith("### "));
-  assert.deepEqual(titles, ["### Warnings", "### Needed at each stage", "### Create by dates", "### By source", "### Each source's own funnel", "### Sensitivity", "### What if"]);
+  assert.deepEqual(titles, ["### Warnings", "### Needed at each stage", "### Create by dates", "### By source", "### Each source's own funnel", "### Creation calendar", "### Sensitivity", "### What if"]);
 });
 
 test("weights without a cost give the by month table with no spend column", () => {
@@ -569,4 +569,167 @@ test("the notes under the two new sections say plainly what they are not", () =>
   assert.match(Report.PROGRESS_NOTE, /It takes no credit for a later stage being ahead/);
   assert.match(Report.PROGRESS_NOTE, /This is arithmetic from the counts typed in, not a forecast of where the period will end\.$/);
   assert.match(Report.SOURCE_NOTE, /Each source's count is rounded up on its own/);
+});
+
+// The creation calendar, the open pipeline and the capacity check in the summary.
+
+const withNew = (open, capacity, changes) => Object.assign(F.example(TODAY), { open: open || [], capacity: capacity || {} }, changes || {});
+const FULL = () => withNew(["200", "50", "30", "10"], { stage: "2", max: "3" });
+
+test("the example's creation calendar section", () => {
+  assert.equal(section(exampleText(), "Creation calendar"), [
+    "### Creation calendar",
+    "",
+    "Each month's deals, by the monthly weights, are taken to close evenly across the days of the month. Each stage is created its days to Closed won earlier: Lead 96 days, Qualified lead 91 days, Meeting 81 days and Opportunity 60 days.",
+    "",
+    "| Create in | Lead | Qualified lead | Meeting | Opportunity | Closed won | Note |",
+    "| --- | --- | --- | --- | --- | --- | --- |",
+    "| Sep 2026 | 118 | 0 | 0 | 0 | 0 | Already over, and before the period starts |",
+    "| Oct 2026 | 987 | 140 | 34 | 0 | 0 | Already over, and before the period starts |",
+    "| Nov 2026 | 1,609 | 233 | 72 | 25 | 0 | Already over, and before the period starts |",
+    "| Dec 2026 | 1,833 | 349 | 118 | 43 | 0 | Before the period starts |",
+    "| Jan 2027 | 0 | 0 | 38 | 63 | 6 |  |",
+    "| Feb 2027 | 0 | 0 | 0 | 0 | 9 |  |",
+    "| Mar 2027 | 0 | 0 | 0 | 0 | 14 |  |",
+    "| Before the period starts | 4,546 | 720 | 223 | 68 | 0 |  |",
+    "| Whole plan | 4,546 | 720 | 261 | 131 | 28 |  |",
+    "",
+    "- To be created in months that end before the period starts on Jan 1, 2027: Lead 4,546, Qualified lead 720, Meeting 223 and Opportunity 68.",
+    "- In months that are already over: Lead 2,713, Qualified lead 372, Meeting 105 and Opportunity 25. Whatever of that does not exist yet cannot close on plan at the stage lengths given.",
+    "",
+    Report.CALENDAR_NOTE,
+    "",
+  ].join("\n"));
+});
+
+test("the calendar table: a row for each calendar month, then what falls before the period, then the total", () => {
+  const result = F.compute(F.example(TODAY), TODAY);
+  const made = Report.calendarTable(result, F);
+  assert.equal(made.rows.length, result.calendar.rows.length + 2);
+  assert.equal(made.totals, 2);
+  made.rows.forEach((cells) => assert.equal(cells.length, made.headers.length));
+  // With nothing before the period there is no such row.
+  const state = F.example(TODAY);
+  state.stages.forEach((stage) => (stage.days = ""));
+  const flat = Report.calendarTable(F.compute(state, TODAY), F);
+  assert.equal(flat.totals, 1);
+  assert.deepEqual(flat.rows.map((cells) => cells[0]), ["Jan 2027", "Feb 2027", "Mar 2027", "Whole plan"]);
+});
+
+test("the calendar section is left out with no start date, and the by month note points at it", () => {
+  const state = F.example(TODAY);
+  state.start = "";
+  assert.doesNotMatch(summary(state), /### Creation calendar/);
+  assert.match(Report.MONTH_NOTE, /This is a flat split of the volume: every stage gets the same share in the same month\. It is not when to create it\. The creation calendar is the table that moves each stage earlier by its days\.$/);
+  assert.match(Report.CALENDAR_NOTE, /Every unit is taken to need exactly the days typed for each step/);
+});
+
+test("the open pipeline section shows the table, the arithmetic and the notes", () => {
+  assert.equal(section(summary(FULL()), "Open pipeline already in hand"), [
+    "### Open pipeline already in hand",
+    "",
+    "Carried forward at the remaining rates, the open pipeline should become 8.49 Closed won. The plan needs 27.7778, so 19.29 still have to come from new Lead. That takes a Lead count of 3,156, not 4,546.",
+    "",
+    "| Stage | Plan needs | Open now | Rate from here to Closed won | Should become Closed won | Open here or later, counted here | Still to create |",
+    "| --- | --- | --- | --- | --- | --- | --- |",
+    "| Lead | 4,546 | 200 | 0.6111% | 1.22 | 1,389.58 | 3,156 |",
+    "| Qualified lead | 720 | 50 | 3.8596% | 1.93 | 188.35 | 532 |",
+    "| Meeting | 261 | 30 | 10.6796% | 3.2 | 50 | 211 |",
+    "| Opportunity | 131 | 10 | 21.3592% | 2.14 | 10 | 121 |",
+    "| Closed won | 28 |  |  |  |  | 28 |",
+    "",
+    "The arithmetic, at full precision:",
+    "",
+    "- Lead: 4,545.45 needed - 200 open at this stage - 315.79 (50 open at Qualified lead / 15.8333%) - 524.27 (30 open at Meeting / 5.7222%) - 349.51 (10 open at Opportunity / 2.8611%) = 3,155.88, shown as 3,156.",
+    "- Qualified lead: 719.7 needed - 50 open at this stage - 83.01 (30 open at Meeting / 36.1404%) - 55.34 (10 open at Opportunity / 18.0702%) = 531.35, shown as 532.",
+    "- Meeting: 260.1 needed - 30 open at this stage - 20 (10 open at Opportunity / 50%) = 210.1, shown as 211.",
+    "- Opportunity: 130.05 needed - 10 open at this stage = 120.05, shown as 121.",
+    "",
+    "- A source has its own rates, so the open pipeline is carried at the plan's blended rate for each step: the count needed at the next stage divided by the count needed at this one.",
+    "- Counting the full days from its stage, what is open at Lead (96 days) would close after the period ends on Mar 31, 2027. It is still counted, so take off what you do not expect to close in time.",
+    "",
+    Report.PIPELINE_NOTE,
+    "",
+  ].join("\n"));
+});
+
+test("with open pipeline the calendar's total row says still to create", () => {
+  const text = section(summary(FULL()), "Creation calendar");
+  assert.ok(text.includes("| Still to create | 3,156 | 532 | 211 | 121 | 28 |  |"));
+  assert.doesNotMatch(text, /Whole plan/);
+  assert.ok(text.includes("The counts are what still has to be created after the open pipeline, taken off every month in the same proportion."));
+});
+
+test("the capacity check section says plainly when the plan needs more than the maximum, and by how much", () => {
+  assert.equal(section(summary(FULL()), "Capacity check"), [
+    "### Capacity check",
+    "",
+    "The plan needs more than the maximum. Spread over the 13 weeks of the quarter, it needs 4.1 Meeting for each rep each week, which is 1.1 more than the maximum of 3 you typed. At 3 a week that volume takes 5.4 reps, and the plan has 4.",
+    "",
+    "210.1 Meeting still to create / 13 weeks / 4 reps = 4.0404 for each rep each week, shown rounded up as 4.1.",
+    "",
+    "By the creation calendar the busiest month is Dec 2026: 95 Meeting, which is 5.5 for each rep each week. 2 of 7 months need more than the maximum of 3: Nov 2026 (by 0.4) and Dec 2026 (by 2.5).",
+    "",
+    "| Create in | Meeting | For each rep each week | Against the maximum of 3 |",
+    "| --- | --- | --- | --- |",
+    "| Sep 2026 | 0 | 0 | Within |",
+    "| Oct 2026 | 28 | 1.6 | Within |",
+    "| Nov 2026 | 58 | 3.4 | Over by 0.4 |",
+    "| Dec 2026 | 95 | 5.5 | Over by 2.5 |",
+    "| Jan 2027 | 31 | 1.8 | Within |",
+    "| Feb 2027 | 0 | 0 | Within |",
+    "| Mar 2027 | 0 | 0 | Within |",
+    "",
+    Report.CAPACITY_NOTE,
+    "",
+  ].join("\n"));
+});
+
+test("with no maximum the capacity table has no column to compare with, and the page's own words name no figure", () => {
+  const text = section(summary(withNew([], { stage: "2", max: "" })), "Capacity check");
+  assert.ok(text.includes("| Create in | Meeting | For each rep each week |\n"));
+  assert.ok(text.includes("| Dec 2026 | 118 | 6.8 |\n"));
+  assert.doesNotMatch(text, /Within|Over by/);
+  assert.match(Report.CAPACITY_NOTE, /The page has none of its own and does not say what a rep should handle\./);
+  assert.doesNotMatch(Report.CAPACITY_NOTE + Report.PIPELINE_NOTE + Report.CALENDAR_NOTE, /typical|usually|most teams|benchmark/i);
+});
+
+test("a section that cannot be worked out says what it needs, and one that is not asked for is left out", () => {
+  const text = summary(withNew(["abc", "", "", ""], { stage: "", max: "4" }));
+  assert.equal(section(text, "Open pipeline already in hand"), "### Open pipeline already in hand\n\nNo open count can be used yet. See the notes above.\n");
+  assert.equal(section(text, "Capacity check").split("\n")[2], "Choose a stage to check its figures for each rep each week.");
+  assert.doesNotMatch(exampleText(), /### Open pipeline|### Capacity check/);
+  const noReps = summary(withNew([], { stage: "2", max: "4" }, { reps: "" }));
+  assert.ok(noReps.includes("Enter the number of reps to see the Meeting figure for each rep each week."));
+});
+
+test("the new sections sit between the by month table and the spend", () => {
+  const titles = summary(FULL()).split("\n").filter((line) => line.startsWith("### "));
+  assert.deepEqual(titles.slice(5), ["### By month", "### Open pipeline already in hand", "### Creation calendar", "### Capacity check", "### Spend needed", "### Sensitivity", "### What if"]);
+});
+
+test("a hostile stage name is escaped in every new table, sentence and line of arithmetic", () => {
+  const state = FULL();
+  state.stages[2].name = "<b>x</b>|[a](http://bad.example)";
+  state.stages[0].name = "me@bad.example *x*";
+  const text = summary(state);
+  for (const title of ["Open pipeline already in hand", "Creation calendar", "Capacity check"]) {
+    const part = section(text, title);
+    assert.doesNotMatch(part, /<img|<b>/, title);
+    assert.doesNotMatch(part, /[^\\]\|\[a\]/, title);
+    assert.doesNotMatch(part, /@bad/, title);
+    assert.ok(part.includes("me@<!-- -->bad.example \\*x\\*") || title === "Capacity check", title);
+    assert.ok(part.includes("&lt;b&gt;x&lt;/b&gt;\\|\\[a\\](http\\://bad.example)"), title);
+    // Every table row still has as many cells as its header.
+    let width = 0;
+    part.split("\n").forEach((line) => {
+      if (!line.startsWith("| ")) {
+        width = 0;
+        return;
+      }
+      const cells = line.split(/(?<!\\) \| /).length;
+      if (width === 0) width = cells;
+      assert.equal(cells, width, line);
+    });
+  }
 });
