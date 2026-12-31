@@ -1801,3 +1801,578 @@ test("junk in the sources never puts NaN or a missing word in a note or a figure
     });
   });
 });
+
+// The creation calendar: when each stage has to be created, by calendar month.
+
+const calendarOf = (result) => result.calendar.rows.map((row) => [row.label].concat(row.exact.map((value) => (value === null ? null : Number(value.toFixed(4))))));
+
+// The same sum done the slow way, one closing day at a time: each day of each
+// month of the period gets an even share of that month's volume, and the
+// stage's part of it is created that stage's days earlier.
+function slowCalendar(state) {
+  const result = run(state);
+  const start = F.parseDate(result.state.start);
+  const months = result.period.months;
+  const found = new Map();
+  result.stages.forEach((stage, index) => {
+    if (stage.exact === null) return;
+    const back = Math.ceil(stage.daysToClose - 1e-9);
+    for (let m = 0; m < months; m++) {
+      const opens = F.addMonths(start, m);
+      const length = F.addMonths(start, m + 1) - opens;
+      const share = months === 1 ? 1 : result.monthly.months[m].share;
+      for (let day = opens; day < opens + length; day++) {
+        const label = F.formatDate(F.isoDate(day - back)).replace(/ \d+,/, "");
+        if (!found.has(label)) found.set(label, result.stages.map(() => 0));
+        found.get(label)[index] += (stage.exact * share) / length;
+      }
+    }
+  });
+  return found;
+}
+
+test("with nothing typed for open pipeline or capacity, both are off and the calendar is the whole plan", () => {
+  const result = run(example());
+  assert.equal(result.pipeline.active, false);
+  assert.equal(result.capacity.active, false);
+  assert.equal(result.calendar.afterOpen, false);
+  assert.deepEqual(result.calendar.total.counts, counts(result));
+});
+
+test("the calendar of a small funnel, checked by hand", () => {
+  // 20 deals in a quarter from Jan 1, 2027, split evenly: 6.6667 a month.
+  // Opportunity is 80 and sits 30 days before the won deal, so 26.6667 for
+  // each month. January's deals close Jan 1 to 31, so their opportunities
+  // are created Dec 2 to Jan 1: 30 of 31 days in December. February's are
+  // created Jan 2 to 29. March's are created Jan 30 to Mar 1: 2 days in
+  // January, 28 in February and 1 in March.
+  const result = run(simple());
+  const each = 80 / 3;
+  const rows = result.calendar.rows;
+  const opportunity = Object.fromEntries(rows.map((row) => [row.label, row.exact[2]]));
+  const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} is not ${expected}`);
+  close(opportunity["Dec 2026"], (each * 30) / 31);
+  close(opportunity["Jan 2027"], each / 31 + each + (each * 2) / 31);
+  close(opportunity["Feb 2027"], (each * 28) / 31);
+  close(opportunity["Mar 2027"], each / 31);
+  // Lead sits 51 days back. January's leads are created Nov 11 to Dec 11.
+  assert.deepEqual(rows.map((row) => row.label), ["Nov 2026", "Dec 2026", "Jan 2027", "Feb 2027", "Mar 2027"]);
+  close(rows[0].exact[0], ((800 / 3) * 20) / 31);
+  // The won deals are not moved: a third in each month of the period.
+  assert.deepEqual(rows.map((row) => Number(row.exact[3].toFixed(6))), [0, 0, 6.666667, 6.666667, 6.666667]);
+  assert.deepEqual(result.calendar.lags, [
+    { name: "Lead", days: 51 }, { name: "Meeting", days: 44 }, { name: "Opportunity", days: 30 }, { name: "Closed won", days: 0 },
+  ]);
+});
+
+for (const [name, changes] of [
+  ["the example", {}],
+  ["a year with weights", { period: "year", weights: ["1", "0", "3", "", "2", "5", "1", "1", "4", "2", "0", "6"] }],
+  ["a start in the middle of a month", { start: "2027-01-31" }],
+  ["a leap year February", { start: "2028-02-01", period: "month" }],
+  ["one month", { period: "month" }],
+  ["a start on the 29th", { start: "2027-10-29", period: "year" }],
+]) {
+  test(`the calendar agrees with the sum done one day at a time: ${name}`, () => {
+    const state = F.normalize(Object.assign(example(), changes));
+    const result = run(state);
+    const slow = slowCalendar(state);
+    assert.equal(result.calendar.show, true);
+    assert.equal(result.calendar.merged, false);
+    result.calendar.rows.forEach((row) => {
+      const expected = slow.get(row.label) || row.exact.map(() => 0);
+      row.exact.forEach((value, index) => assert.ok(Math.abs(value - expected[index]) < 1e-6, `${row.label} ${index}: ${value} is not ${expected[index]}`));
+    });
+    // No month the slow sum found is missing from the table.
+    slow.forEach((unused, label) => assert.ok(result.calendar.rows.some((row) => row.label === label), label));
+  });
+}
+
+test("every column of the calendar adds up to the stage's exact count", () => {
+  for (const state of [example(), simple(), F.normalize(Object.assign(example(), { period: "year", start: "2027-03-15" }))]) {
+    const result = run(state);
+    result.stages.forEach((stage, index) => {
+      const sum = result.calendar.rows.reduce((total, row) => total + row.exact[index], 0);
+      assert.ok(Math.abs(sum - stage.exact) < 1e-6 * stage.exact, stage.name);
+      assert.equal(result.calendar.total.counts[index], stage.count);
+    });
+  }
+});
+
+test("the won deals in the calendar are the by month table when the period starts on the first", () => {
+  const result = run(example());
+  const last = result.stages.length - 1;
+  const inPeriod = result.calendar.rows.slice(-3);
+  assert.deepEqual(inPeriod.map((row) => row.label), result.monthly.months.map((month) => month.label));
+  inPeriod.forEach((row, index) => assert.ok(Math.abs(row.exact[last] - result.monthly.months[index].exact[last]) < 1e-9));
+  assert.deepEqual(inPeriod.map((row) => row.counts[last]), [6, 9, 14]);
+});
+
+test("the example's calendar: the leads all fall before the quarter, since the cycle is longer than it", () => {
+  const result = run(example());
+  assert.deepEqual(result.calendar.rows.map((row) => [row.label].concat(row.counts)), [
+    ["Sep 2026", 118, 0, 0, 0, 0],
+    ["Oct 2026", 987, 140, 34, 0, 0],
+    ["Nov 2026", 1609, 233, 72, 25, 0],
+    ["Dec 2026", 1833, 349, 118, 43, 0],
+    ["Jan 2027", 0, 0, 38, 63, 6],
+    ["Feb 2027", 0, 0, 0, 0, 9],
+    ["Mar 2027", 0, 0, 0, 0, 14],
+  ]);
+  assert.deepEqual(result.calendar.before.counts, [4546, 720, 223, 68, 0]);
+  assert.deepEqual(result.calendar.rows.map((row) => row.note), [
+    "Already over, and before the period starts", "Already over, and before the period starts", "Already over, and before the period starts",
+    "Before the period starts", "", "", "",
+  ]);
+  assert.equal(
+    result.calendar.note,
+    "Each month's deals, by the monthly weights, are taken to close evenly across the days of the month. Each stage is created its days to Closed won earlier: " +
+      "Lead 96 days, Qualified lead 91 days, Meeting 81 days and Opportunity 60 days."
+  );
+  assert.deepEqual(result.calendar.sentences, [
+    "To be created in months that end before the period starts on Jan 1, 2027: Lead 4,546, Qualified lead 720, Meeting 223 and Opportunity 68.",
+    "In months that are already over: Lead 2,713, Qualified lead 372, Meeting 105 and Opportunity 25. Whatever of that does not exist yet cannot close on plan at the stage lengths given.",
+  ]);
+});
+
+test("the last month a stage is created in holds its create by date, and the first holds the day its first unit is due", () => {
+  const result = run(example());
+  result.stages.forEach((stage, index) => {
+    const used = result.calendar.rows.filter((row) => row.exact[index] > 0);
+    assert.equal(used[used.length - 1].label, F.formatDate(stage.createBy).replace(/ \d+,/, ""), stage.name);
+    const firstDay = F.isoDate(F.parseDate("2027-01-01") - stage.daysToClose);
+    assert.equal(used[0].label, F.formatDate(firstDay).replace(/ \d+,/, ""), stage.name);
+  });
+});
+
+test("what is already over follows today, and nothing is over when today is not known", () => {
+  const early = run(example(), "2026-08-15").calendar;
+  assert.equal(early.past, null);
+  assert.equal(early.sentences.length, 1);
+  assert.ok(early.rows.every((row) => !row.past));
+  const late = run(example(), "2027-06-01").calendar;
+  assert.ok(late.rows.every((row) => row.past));
+  assert.deepEqual(late.past.counts, [4546, 720, 261, 131, 28]);
+  assert.equal(late.rows[6].note, "Already over");
+  const unknown = run(example(), "not a date").calendar;
+  assert.ok(unknown.rows.every((row) => !row.past));
+  // The month today is in is not over yet.
+  assert.equal(run(example(), "2026-11-30").calendar.rows[2].past, false);
+  assert.equal(run(example(), "2026-12-01").calendar.rows[2].past, true);
+});
+
+test("with no days between stages nothing is moved, and the calendar is the flat split", () => {
+  const state = example();
+  state.stages.forEach((stage) => (stage.days = ""));
+  const result = run(state);
+  assert.deepEqual(result.calendar.rows.map((row) => row.label), ["Jan 2027", "Feb 2027", "Mar 2027"]);
+  result.calendar.rows.forEach((row, index) => {
+    row.exact.forEach((value, stage) => assert.ok(Math.abs(value - result.monthly.months[index].exact[stage]) < 1e-9));
+  });
+  assert.equal(result.calendar.before, null);
+  assert.match(result.calendar.note, /No days between stages are set, so nothing is moved earlier\.$/);
+});
+
+test("the weights move the calendar: a heavier last month pulls more volume into the months just before it", () => {
+  const flat = run(simple()).calendar.rows;
+  const late = run(simple({ weights: ["0", "0", "1"] })).calendar.rows;
+  // With every deal closing in March, no lead is created before Jan 9.
+  assert.deepEqual(late.map((row) => Number(row.exact[0].toFixed(4))), [0, 0, 593.5484, 206.4516, 0]);
+  assert.ok(flat[0].exact[0] > 0);
+  assert.match(run(simple({ weights: ["0", "0", "1"] })).calendar.note, /^Each month's deals, by the monthly weights,/);
+  assert.match(run(simple()).calendar.note, /^Each month's deals, with the months split evenly,/);
+  assert.match(run(simple({ period: "month" })).calendar.note, /^The deals are taken to close evenly/);
+});
+
+test("part of a day in the cycle is rounded up to a whole day, like the create by date", () => {
+  const whole = run(simple()).calendar;
+  const part = run(simple({ stages: [{ name: "Lead", rate: "20", days: "6.2" }, { name: "Meeting", rate: "50", days: "14" }, { name: "Opportunity", rate: "25", days: "30" }, { name: "Closed won" }] })).calendar;
+  assert.equal(part.lags[0].days, 51);
+  assert.deepEqual(calendarOf({ calendar: part }), calendarOf({ calendar: whole }));
+});
+
+test("the calendar says what it needs when there is no start date or no deals figure", () => {
+  const noStart = run(simple({ start: "" })).calendar;
+  assert.equal(noStart.show, false);
+  assert.equal(noStart.available, false);
+  assert.equal(noStart.note, "Enter the first day of the period to see the creation calendar.");
+  assert.deepEqual(noStart.rows, []);
+  const noTarget = run(simple({ target: "" })).calendar;
+  assert.equal(noTarget.show, false);
+  assert.equal(noTarget.note, "The creation calendar needs a revenue target and an average deal size first.");
+});
+
+test("a stage whose count cannot be worked out has no figure in the calendar, and the rest still do", () => {
+  const state = simple();
+  state.stages[0].rate = "";
+  const result = run(state);
+  result.calendar.rows.forEach((row) => {
+    assert.equal(row.exact[0], null);
+    assert.equal(row.counts[0], null);
+    assert.notEqual(row.exact[1], null);
+  });
+  assert.equal(result.calendar.total.counts[0], null);
+});
+
+test("a cycle of many years is cut to a fixed number of rows, with the earliest months added up in one", () => {
+  const state = simple();
+  state.stages[0].days = "3650";
+  state.stages[1].days = "3650";
+  const result = run(state);
+  const rows = result.calendar.rows;
+  assert.equal(result.calendar.merged, true);
+  assert.equal(rows.length, F.MAX_CALENDAR_MONTHS + 1);
+  assert.equal(rows[0].merged, true);
+  assert.equal(rows[0].label, "Before Apr 2024");
+  assert.equal(rows[1].label, "Apr 2024");
+  assert.equal(rows[rows.length - 1].label, "Mar 2027");
+  // Nothing is lost: the one row holds every lead and every meeting.
+  assert.ok(Math.abs(rows[0].exact[0] - 800) < 1e-6);
+  assert.ok(Math.abs(rows[0].exact[1] - 160) < 1e-6);
+  assert.equal(rows[0].before, true);
+  assert.equal(rows[0].past, true);
+  // The longest cycle the page accepts is still a short table.
+  const most = F.normalize({
+    target: "100", deal: "1", period: "year", start: "1900-01-01",
+    stages: Array.from({ length: F.MAX_STAGES }, (unused, index) => ({ name: "S" + index, rate: "50", days: String(F.MAX_DAYS) })),
+  });
+  const far = run(most).calendar;
+  assert.equal(far.rows.length, F.MAX_CALENDAR_MONTHS + 1);
+  allFinite(far, "calendar");
+});
+
+test("junk in every field never puts NaN or a wrong type in the calendar, the open pipeline or the capacity check", () => {
+  for (const junk of ["abc", "-5", "1e999", "0", "", "<b>", "0x10", " ", "99999999999999999999", null, undefined, {}, []]) {
+    const state = Object.assign(example(), { open: [junk, junk, junk, junk], capacity: { stage: junk, max: junk }, reps: junk });
+    const result = run(state);
+    allFinite(result.calendar, "calendar");
+    allFinite(result.pipeline, "pipeline");
+    allFinite(result.capacity, "capacity");
+    const other = run(Object.assign(example(), { open: ["5", junk, "5", junk], capacity: { stage: "1", max: junk } }));
+    allFinite(other.pipeline, "pipeline");
+    allFinite(other.capacity, "capacity");
+  }
+});
+
+// Open pipeline already in hand.
+
+const withOpen = (open, changes) => simple(Object.assign({ open }, changes || {}));
+
+test("open pipeline is taken off each stage, with later stages carried back, checked by hand", () => {
+  // 20 deals at 20%, 50% and 25% need 800 leads, 160 meetings and 80 opportunities.
+  const result = run(withOpen(["100", "20", "8"]));
+  const pipeline = result.pipeline;
+  assert.equal(pipeline.active, true);
+  assert.equal(pipeline.usable, true);
+  // Opportunity: 80 - 8. Meeting: 160 - 20 - 8 / 50%. Lead: 800 - 100 - 20 / 20% - 8 / 10%.
+  assert.deepEqual(pipeline.rows.map((row) => row.still), [520, 124, 72, 20]);
+  assert.deepEqual(pipeline.rows.map((row) => Number(row.counted.toFixed(6))), [280, 36, 8, 0]);
+  // 100 x 2.5% + 20 x 12.5% + 8 x 25% = 7 deals.
+  assert.deepEqual(pipeline.rows.slice(0, 3).map((row) => Number(row.becomes.toFixed(6))), [2.5, 2.5, 2]);
+  assert.deepEqual(pipeline.rows.slice(0, 3).map((row) => Number(row.rateToWon.toFixed(6))), [2.5, 12.5, 25]);
+  assert.ok(Math.abs(pipeline.covered - 7) < 1e-9);
+  assert.ok(Math.abs(pipeline.left - 13) < 1e-9);
+  assert.equal(
+    pipeline.sentence,
+    "Carried forward at the remaining rates, the open pipeline should become 7 Closed won. The plan needs 20, so 13 still have to come from new Lead. That takes a Lead count of 520, not 800."
+  );
+  assert.deepEqual(pipeline.lines, [
+    "Lead: 800 needed - 100 open at this stage - 100 (20 open at Meeting / 20%) - 80 (8 open at Opportunity / 10%) = 520.",
+    "Meeting: 160 needed - 20 open at this stage - 16 (8 open at Opportunity / 50%) = 124.",
+    "Opportunity: 80 needed - 8 open at this stage = 72.",
+  ]);
+  // The plan itself is not touched.
+  assert.deepEqual(counts(result), [800, 160, 80, 20]);
+});
+
+test("the new volume still to create is the funnel worked back from the deals the open pipeline does not cover", () => {
+  for (const open of [["100", "20", "8"], ["3", "", "1"], ["", "77.5", ""], ["0.5", "0.5", "0.5"]]) {
+    const pipeline = run(withOpen(open)).pipeline;
+    const fromLeft = F.chain(pipeline.left, [20, 50, 25])[0];
+    assert.ok(Math.abs(pipeline.rows[0].stillExact - fromLeft) < 1e-6, open.join("/"));
+  }
+});
+
+test("blank open counts leave every other figure exactly as it was", () => {
+  const strip = (result) => {
+    const copy = JSON.parse(JSON.stringify(result));
+    delete copy.state;
+    return copy;
+  };
+  assert.deepEqual(strip(run(withOpen(["", "", ""]))), strip(run(simple())));
+  assert.deepEqual(strip(run(Object.assign(example(), { open: ["", "", "", ""], capacity: { stage: "", max: "" } }))), strip(run(example())));
+  assert.equal(run(withOpen(["", "", ""])).pipeline.active, false);
+});
+
+test("open pipeline that covers the whole plan leaves nothing to create, and never a negative count", () => {
+  const pipeline = run(withOpen(["", "", "500"])).pipeline;
+  assert.deepEqual(pipeline.rows.map((row) => row.still), [0, 0, 0, 20]);
+  assert.equal(pipeline.left, 0);
+  assert.match(pipeline.sentence, /so the open pipeline covers all of it and no new Lead has to be created\.$/);
+  assert.deepEqual(pipeline.lines, [
+    "Lead: 800 needed - 5,000 (500 open at Opportunity / 10%) is below 0, so nothing more has to be created here.",
+    "Meeting: 160 needed - 1,000 (500 open at Opportunity / 50%) is below 0, so nothing more has to be created here.",
+    "Opportunity: 80 needed - 500 open at this stage is below 0, so nothing more has to be created here.",
+  ]);
+  // Exactly enough is 0, with no rounding noise.
+  assert.deepEqual(run(withOpen(["", "", "80"])).pipeline.rows.map((row) => row.still), [0, 0, 0, 20]);
+});
+
+test("open leads do not reduce the later stages, which still have to be created from them", () => {
+  const pipeline = run(withOpen(["300", "", ""])).pipeline;
+  assert.deepEqual(pipeline.rows.map((row) => row.still), [500, 160, 80, 20]);
+  assert.deepEqual(pipeline.lines, ["Lead: 800 needed - 300 open at this stage = 500."]);
+});
+
+test("an open count of 0 is a real count that changes nothing, and an odd one is left out and named", () => {
+  const zero = run(withOpen(["0", "0", "0"]));
+  assert.equal(zero.pipeline.usable, true);
+  assert.equal(zero.pipeline.sentence, "Every open count is 0, so nothing is taken off the plan.");
+  assert.deepEqual(zero.pipeline.rows.map((row) => row.still), [800, 160, 80, 20]);
+  assert.equal(zero.calendar.afterOpen, false);
+  for (const bad of ["-5", "abc", "1e3", "99999999999999999999"]) {
+    const result = run(withOpen([bad, "20", ""]));
+    assert.ok(result.warnings.includes("The open count for Lead is not a number of 0 or more, so it is left out."), bad);
+    assert.deepEqual(result.pipeline.rows.map((row) => row.still), [700, 140, 80, 20]);
+    const only = run(withOpen([bad, "", ""]));
+    assert.equal(only.pipeline.usable, false);
+    assert.equal(only.pipeline.note, "No open count can be used yet. See the notes above.");
+    assert.deepEqual(only.calendar.total.counts, [800, 160, 80, 20]);
+  }
+});
+
+test("open pipeline says what it needs when the target or a rate is missing", () => {
+  const noTarget = run(withOpen(["5", "", ""], { target: "" })).pipeline;
+  assert.equal(noTarget.usable, false);
+  assert.equal(noTarget.note, "Open pipeline needs a revenue target and an average deal size first.");
+  const state = withOpen(["50", "", "8"]);
+  state.stages[0].rate = "";
+  const result = run(state);
+  assert.equal(result.pipeline.note, "The open count for Lead cannot be carried forward until the rates named above are filled in.");
+  assert.equal(result.pipeline.sentence, "");
+  assert.equal(result.pipeline.covered, null);
+  // The stages that can be worked out still are.
+  assert.deepEqual(result.pipeline.rows.map((row) => row.still), [null, 144, 72, 20]);
+});
+
+test("with a source's own rates, open pipeline is carried at the plan's blended rate, and the top still works back from the deals left", () => {
+  const result = run(Object.assign(example(), { open: ["200", "50", "30", "10"] }));
+  const pipeline = result.pipeline;
+  assert.equal(pipeline.blended, true);
+  assert.deepEqual(pipeline.rows.map((row) => row.still), [3156, 532, 211, 121, 28]);
+  assert.equal(Number(pipeline.covered.toFixed(4)), 8.4919);
+  // Lead still to create = the plan's lead count x the share of the deals not covered.
+  assert.ok(Math.abs(pipeline.rows[0].stillExact - result.stages[0].exact * (pipeline.left / result.dealsExact)) < 1e-6);
+  assert.match(pipeline.notes[0], /^A source has its own rates, so the open pipeline is carried at the plan's blended rate for each step/);
+  assert.equal(run(withOpen(["5", "", ""])).pipeline.blended, false);
+});
+
+test("open pipeline is checked against the days it has left, both ways", () => {
+  // Today is Dec 28, 2026 and the quarter ends Mar 31, 2027: 93 days away.
+  const late = run(Object.assign(example(), { open: ["200", "50", "30", "10"] })).pipeline.notes;
+  assert.equal(late.length, 2);
+  assert.equal(
+    late[1],
+    "Counting the full days from its stage, what is open at Lead (96 days) would close after the period ends on Mar 31, 2027. It is still counted, so take off what you do not expect to close in time."
+  );
+  const soon = run(withOpen(["", "", "8"], { start: "2027-04-01" })).pipeline.notes;
+  assert.deepEqual(soon, [
+    "Counting the full days from its stage, what is open at Opportunity (30 days) would close before the period starts on Apr 1, 2027. A deal that closes before the period does not count toward this target, so leave out what you expect to close early.",
+  ]);
+  assert.deepEqual(run(withOpen(["100", "20", "8"])).pipeline.notes, []);
+  assert.deepEqual(run(withOpen(["100", "20", "8"], { start: "" })).pipeline.notes, []);
+  assert.deepEqual(run(withOpen(["100", "20", "8"]), "junk").pipeline.notes, []);
+});
+
+test("with open pipeline the calendar holds what is still to create, in the same shape as the plan's", () => {
+  const plan = run(simple()).calendar;
+  const net = run(withOpen(["100", "20", "8"])).calendar;
+  assert.equal(net.afterOpen, true);
+  assert.deepEqual(net.total.counts, [520, 124, 72, 20]);
+  net.rows.forEach((row, index) => {
+    [520 / 800, 124 / 160, 72 / 80, 1].forEach((scale, stage) => {
+      assert.ok(Math.abs(row.exact[stage] - plan.rows[index].exact[stage] * scale) < 1e-9);
+    });
+  });
+  assert.match(net.note, /The counts are what still has to be created after the open pipeline, taken off every month in the same proportion\.$/);
+  assert.doesNotMatch(plan.note, /open pipeline/);
+});
+
+// The capacity check.
+
+const withCapacity = (stage, max, changes) => simple(Object.assign({ reps: "2", capacity: { stage, max } }, changes || {}));
+
+test("the capacity check divides a stage by the weeks and the reps, checked by hand", () => {
+  // 160 meetings / 13 weeks / 2 reps = 6.1538.
+  const capacity = run(withCapacity("1", "5")).capacity;
+  assert.equal(capacity.active, true);
+  assert.equal(capacity.compared, true);
+  assert.equal(capacity.name, "Meeting");
+  assert.ok(Math.abs(capacity.perRepWeekExact - 160 / 13 / 2) < 1e-12);
+  assert.equal(capacity.perRepWeek, 6.2);
+  assert.equal(capacity.perWeek, 12.4);
+  assert.equal(capacity.over, true);
+  // 6.1538 - 5 = 1.1538, rounded up to one decimal. 160 / 13 / 5 = 2.4615 reps.
+  assert.equal(capacity.by, 1.2);
+  assert.equal(capacity.repsNeeded, 2.5);
+  assert.equal(
+    capacity.sentence,
+    "The plan needs more than the maximum. Spread over the 13 weeks of the quarter, it needs 6.2 Meeting for each rep each week, which is 1.2 more than the maximum of 5 you typed. " +
+      "At 5 a week that volume takes 2.5 reps, and the plan has 2."
+  );
+  assert.equal(capacity.basis, "160 Meeting / 13 weeks / 2 reps = 6.1538 for each rep each week, shown rounded up as 6.2.");
+});
+
+test("a plan inside the maximum says so, and a figure equal to the maximum is not over it", () => {
+  const inside = run(withCapacity("1", "7")).capacity;
+  assert.equal(inside.over, false);
+  assert.equal(inside.by, null);
+  assert.equal(inside.sentence, "Spread over the 13 weeks of the quarter, the plan needs 6.2 Meeting for each rep each week, which is within the maximum of 7 you typed.");
+  // 80 opportunities / 13 weeks / 2 reps against exactly that figure, and 130 meetings a rep against 5.
+  const exact = run(withCapacity("2", String(80 / 13 / 2).slice(0, 8))).capacity;
+  assert.equal(exact.over, true);
+  const even = run(simple({ target: "650000", deal: "5000", reps: "2", capacity: { stage: "3", max: "5" } })).capacity;
+  assert.equal(even.perRepWeekExact, 5);
+  assert.equal(even.over, false);
+  assert.equal(even.basis, "130 Closed won / 13 weeks / 2 reps = 5 for each rep each week.");
+});
+
+test("there is no built-in maximum: with none typed the figure is shown and nothing is judged", () => {
+  const capacity = run(withCapacity("1", "")).capacity;
+  assert.equal(capacity.compared, true);
+  assert.equal(capacity.max, null);
+  assert.equal(capacity.over, null);
+  assert.equal(capacity.repsNeeded, null);
+  assert.equal(capacity.sentence, "Spread over the 13 weeks of the quarter, the plan needs 6.2 Meeting for each rep each week. Type the most one rep can handle in a week to compare.");
+  capacity.months.forEach((month) => assert.equal(month.over, null));
+  assert.doesNotMatch(capacity.sentence + capacity.monthSentence, /maximum/);
+  const source = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "funnel.js"), "utf8");
+  assert.match(source, /There is no built-in maximum\./);
+});
+
+test("the capacity check by calendar month uses the creation calendar and names the months over the maximum", () => {
+  const result = run(withCapacity("1", "5"));
+  const capacity = result.capacity;
+  assert.deepEqual(capacity.months.map((month) => month.label), result.calendar.rows.map((row) => row.label));
+  capacity.months.forEach((month, index) => {
+    const exact = result.calendar.rows[index].exact[1];
+    assert.equal(month.exact, exact);
+    assert.ok(Math.abs(month.perRepWeekExact - exact / (52 / 12) / 2) < 1e-12);
+    assert.equal(month.over, month.perRepWeekExact > 5);
+  });
+  // Meetings sit 44 days back, 53.3333 for each month's deals. January's are
+  // created Nov 18 to Dec 18 (13 days in November, 18 in December),
+  // February's Dec 19 to Jan 15 (13 and 15), March's Jan 16 to Feb 15 (16
+  // and 15). So November 22.37, December 55.73, January 56.1, February 25.81.
+  // December is 55.73 / 4.3333 weeks / 2 reps = 6.43, which is 1.43 over 5.
+  assert.deepEqual(capacity.months.map((month) => [month.label, month.count, month.perRepWeek, month.by]), [
+    ["Nov 2026", 23, 2.6, null],
+    ["Dec 2026", 56, 6.5, 1.5],
+    ["Jan 2027", 57, 6.5, 1.5],
+    ["Feb 2027", 26, 3, null],
+    ["Mar 2027", 0, 0, null],
+  ]);
+  assert.equal(capacity.overMonths, 2);
+  assert.equal(capacity.months[capacity.peak].label, "Jan 2027");
+  assert.equal(
+    capacity.monthSentence,
+    "By the creation calendar the busiest month is Jan 2027: 57 Meeting, which is 6.5 for each rep each week. 2 of 5 months need more than the maximum of 5: Dec 2026 (by 1.5) and Jan 2027 (by 1.5)."
+  );
+});
+
+test("a plan inside the maximum on average still says so plainly when a month is over it", () => {
+  const capacity = run(withCapacity("1", "6.2")).capacity;
+  assert.equal(capacity.over, false);
+  assert.equal(capacity.overMonths, 2);
+  assert.match(capacity.monthSentence, /The plan needs more than the maximum in some months: 2 of 5 months need more than the maximum of 6\.2: Dec 2026 \(by 0\.3\) and Jan 2027 \(by 0\.3\)\.$/);
+  assert.match(run(withCapacity("1", "9")).capacity.monthSentence, /No month needs more than the maximum\.$/);
+});
+
+test("the capacity check says what it needs: a stage, the reps, a count", () => {
+  const noStage = run(withCapacity("", "5")).capacity;
+  assert.equal(noStage.active, true);
+  assert.equal(noStage.compared, false);
+  assert.equal(noStage.note, "Choose a stage to check its figures for each rep each week.");
+  const noReps = run(withCapacity("1", "5", { reps: "" })).capacity;
+  assert.equal(noReps.compared, false);
+  assert.equal(noReps.note, "Enter the number of reps to see the Meeting figure for each rep each week.");
+  const state = withCapacity("0", "5");
+  state.stages[0].rate = "";
+  assert.equal(run(state).capacity.note, "The capacity check needs a count for Lead first. See what is missing above.");
+  assert.equal(run(withCapacity("", "")).capacity.active, false);
+  // With no start date there is no calendar, and the average still stands.
+  const noStart = run(withCapacity("1", "5", { start: "" })).capacity;
+  assert.equal(noStart.compared, true);
+  assert.deepEqual(noStart.months, []);
+  assert.equal(noStart.monthSentence, "");
+});
+
+test("a maximum that is not a number above 0 is named and nothing is compared with it", () => {
+  for (const bad of ["0", "-3", "abc", "1e2", "99999999999999999999"]) {
+    const result = run(withCapacity("1", bad));
+    assert.ok(result.warnings.includes("The most Meeting for each rep each week is not a number above 0, so nothing is compared with it."), bad);
+    assert.equal(result.capacity.max, null);
+    assert.equal(result.capacity.over, null);
+    assert.equal(result.capacity.perRepWeek, 6.2);
+  }
+});
+
+test("with open pipeline the capacity check uses what is still to create", () => {
+  const capacity = run(withCapacity("1", "5", { open: ["100", "20", "8"] })).capacity;
+  assert.equal(capacity.afterOpen, true);
+  // 124 meetings still to create / 13 / 2 = 4.7692.
+  assert.equal(capacity.perRepWeek, 4.8);
+  assert.equal(capacity.over, false);
+  assert.equal(capacity.basis, "124 Meeting still to create / 13 weeks / 2 reps = 4.7692 for each rep each week, shown rounded up as 4.8.");
+});
+
+test("the row that adds up many early months has no weekly figure and is never the busiest", () => {
+  const state = withCapacity("0", "5");
+  state.stages[0].days = "3650";
+  const capacity = run(state).capacity;
+  assert.equal(capacity.months[0].perRepWeek, null);
+  assert.equal(capacity.months[0].over, null);
+  // Every lead is in that one row, so the months listed one by one hold none.
+  assert.equal(capacity.peak, null);
+  assert.equal(capacity.monthSentence, "");
+});
+
+// The new inputs in the set of inputs.
+
+test("the open counts are one for each stage before the last, and the capacity stage must be a stage the funnel has", () => {
+  assert.deepEqual(F.normalize(simple()).open, ["", "", ""]);
+  assert.deepEqual(F.normalize(simple({ open: ["1", "2", "3", "4", "5"] })).open, ["1", "2", "3"]);
+  assert.deepEqual(F.normalize(simple({ open: "junk" })).open, ["", "", ""]);
+  assert.deepEqual(F.normalize(simple({ open: [5, null, {}] })).open, ["5", "", ""]);
+  assert.deepEqual(F.normalize(simple()).capacity, { stage: "", max: "" });
+  assert.deepEqual(F.normalize(simple({ capacity: { stage: "3", max: " 4 " } })).capacity, { stage: "3", max: "4" });
+  assert.deepEqual(F.normalize(simple({ capacity: { stage: 2, max: 4 } })).capacity, { stage: "2", max: "4" });
+  for (const bad of ["4", "9", "-1", "1.5", "01", "abc", "__proto__", null, {}, []]) {
+    assert.equal(F.normalize(simple({ capacity: { stage: bad, max: "" } })).capacity.stage, "", String(bad));
+  }
+  assert.deepEqual(F.normalize(simple({ capacity: "junk" })).capacity, { stage: "", max: "" });
+  assert.deepEqual(F.emptyState(TODAY).open, ["", "", "", ""]);
+  assert.deepEqual(example().open, ["", "", "", ""]);
+  assert.deepEqual(example().capacity, { stage: "", max: "" });
+});
+
+test("adding and removing a stage keeps each open count and the capacity check with its own stage", () => {
+  const state = simple({ open: ["100", "20", "8"], capacity: { stage: "2", max: "5" } });
+  const added = F.addStage(state);
+  assert.deepEqual(added.open, ["100", "20", "8", ""]);
+  assert.equal(added.capacity.stage, "2");
+  assert.equal(added.stages[2].name, "Opportunity");
+  // The won deal moves along with the last stage.
+  assert.equal(F.addStage(simple({ capacity: { stage: "3", max: "" } })).capacity.stage, "4");
+  const removed = F.removeStage(state, 1);
+  assert.deepEqual(removed.open, ["100", "8"]);
+  assert.equal(removed.capacity.stage, "1");
+  assert.equal(removed.stages[1].name, "Opportunity");
+  // Removing the stage that is checked clears the choice and keeps the maximum.
+  assert.deepEqual(F.removeStage(state, 2).capacity, { stage: "", max: "5" });
+  assert.equal(F.removeStage(state, 3).capacity.stage, "2");
+  // Removing the last stage leaves the one before it as the won deal, which has no open count.
+  assert.deepEqual(F.removeStage(state, 3).open, ["100", "20"]);
+  assert.deepEqual(F.removeStage(state, 0).open, ["20", "8"]);
+  assert.equal(F.removeStage(state, 0).capacity.stage, "1");
+});

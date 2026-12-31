@@ -24,6 +24,9 @@
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   var DAY = 86400000;
   var UNASSIGNED = "Unassigned";
+  // The most calendar months the creation calendar lists one by one. Months
+  // earlier than that are added up in one row.
+  var MAX_CALENDAR_MONTHS = 36;
 
   function isBlank(value) {
     return value === null || value === undefined || (typeof value === "string" && value.trim() === "");
@@ -173,8 +176,8 @@
 
   // Turns anything into a well formed set of inputs: 2 to 8 stages, at most
   // four sources, every rate list the right length, one weight for each month
-  // of a quarter or a year, one count so far for each stage, every value
-  // short text.
+  // of a quarter or a year, one count so far for each stage, one open count
+  // for each stage before the last, every value short text.
   // Nothing is judged here. Blank and wrong values are reported by compute().
   function normalize(input) {
     var raw = input && typeof input === "object" ? input : {};
@@ -199,6 +202,7 @@
     var whatIf = raw.whatIf && typeof raw.whatIf === "object" ? raw.whatIf : {};
     var period = Object.prototype.hasOwnProperty.call(PERIODS, raw.period) ? raw.period : "quarter";
     var actuals = raw.actuals && typeof raw.actuals === "object" ? raw.actuals : {};
+    var capacity = raw.capacity && typeof raw.capacity === "object" ? raw.capacity : {};
     return {
       target: cleanField(raw.target),
       period: period,
@@ -216,7 +220,20 @@
       // How the period is going so far. Optional. `months` is how many whole
       // months of the period are done, and there is one count for each stage.
       actuals: { months: monthsDone(actuals.months, PERIODS[period]), counts: fill(actuals.counts, stages.length, cleanField) },
+      // Pipeline that is open now: one count for each stage before the last.
+      // Optional. Blank leaves the plan as it is.
+      open: fill(raw.open, steps, cleanField),
+      // The capacity check. Optional. `stage` is the place of the stage that
+      // is checked, and `max` is the most of it one rep can handle in a week.
+      capacity: { stage: stagePlace(capacity.stage, stages.length), max: cleanField(capacity.max) },
     };
+  }
+
+  // The place of a stage, counted from 0, as text, or blank.
+  function stagePlace(value, count) {
+    var text = cleanField(value);
+    if (!/^\d$/.test(text)) return "";
+    return Number(text) < count ? text : "";
   }
 
   // How many months of the period are done: a whole number from 1 to the
@@ -281,6 +298,9 @@
     });
     state.whatIf.rates.splice(at, 0, "");
     state.actuals.counts.splice(at, 0, "");
+    state.open.splice(at, 0, "");
+    // The stage that is checked for capacity stays the same stage.
+    if (state.capacity.stage !== "" && Number(state.capacity.stage) >= at) state.capacity.stage = String(Number(state.capacity.stage) + 1);
     return normalize(state);
   }
 
@@ -297,6 +317,13 @@
     });
     state.whatIf.rates.splice(step, 1);
     state.actuals.counts.splice(index, 1);
+    // The last stage has no open count. Removing it leaves the stage before
+    // it as the won deal, which has none either.
+    state.open.splice(Math.min(index, count - 2), 1);
+    if (state.capacity.stage !== "") {
+      var checked = Number(state.capacity.stage);
+      state.capacity.stage = checked === index ? "" : String(checked > index ? checked - 1 : checked);
+    }
     return normalize(state);
   }
 
@@ -920,6 +947,355 @@
     // The by month table is worth showing once there are weights or a spend to split.
     monthly.show = monthly.available && (monthly.active || spend.total !== null);
 
+    // Open pipeline already in hand. Optional: with no open count typed,
+    // nothing here is active and nothing else changes. An open count at a
+    // stage has already been created there, and one at a later stage has
+    // already passed this one, so both are taken off what this stage still
+    // has to create. A later stage's count is carried back at the plan's own
+    // rate between the two stages: the later stage's count needed divided by
+    // this stage's. That is the main rates multiplied together, or the blend
+    // of the sources' rates when a source has its own.
+    var pipeline = { active: false, usable: false, blended: false, last: names[steps], rows: [], covered: null, left: null, sentence: "", note: "", notes: [], lines: [] };
+    var openCounts = state.open.map(function (value, index) {
+      if (isBlank(value)) return null;
+      var number = toNumber(value);
+      if (number === null || number < 0 || number > MAX_VALUE) {
+        warnings.push("The open count for " + names[index] + " is not a number of 0 or more, so it is left out.");
+        return null;
+      }
+      return number;
+    });
+    pipeline.active = state.open.some(function (value) {
+      return !isBlank(value);
+    });
+    // What still has to be created at each stage. With no open pipeline it is the plan.
+    var toCreate = base.total.slice();
+    if (pipeline.active) {
+      var anyOpen = openCounts.some(function (value) {
+        return value !== null;
+      });
+      if (!anyOpen) pipeline.note = "No open count can be used yet. See the notes above.";
+      else if (dealsExact === null) pipeline.note = "Open pipeline needs a revenue target and an average deal size first.";
+      else {
+        pipeline.usable = true;
+        pipeline.blended = tracks.some(function (track) {
+          return track.own && track.share > 0;
+        });
+        var covered = 0;
+        pipeline.rows = names.map(function (name, index) {
+          var plan = base.total[index];
+          var open = index < steps ? openCounts[index] : null;
+          var rateToWon = index < steps && plan !== null && plan > 0 ? (dealsExact / plan) * 100 : null;
+          var becomes = open === null || rateToWon === null ? null : (open * rateToWon) / 100;
+          if (open !== null && open > 0) covered = covered === null || becomes === null ? null : covered + becomes;
+          var terms = [];
+          var counted = plan === null ? null : 0;
+          for (var later = index; later < steps && plan !== null; later++) {
+            if (openCounts[later] === null || openCounts[later] === 0) continue;
+            // Stages after one with a count are never without one of their own.
+            var between = (base.total[later] / plan) * 100;
+            var worth = later === index ? openCounts[later] : openCounts[later] / (between / 100);
+            terms.push({ stage: later, name: names[later], open: openCounts[later], rate: later === index ? null : between, counted: worth });
+            counted += worth;
+          }
+          var stillExact = plan === null ? null : Math.max(0, plan - counted);
+          if (stillExact !== null && stillExact <= 1e-9 * Math.max(1, plan)) stillExact = 0;
+          toCreate[index] = stillExact;
+          var line = "";
+          if (plan !== null && terms.length > 0) {
+            line = name + ": " + formatNumber(plan) + " needed" + terms.map(function (term) {
+              return term.rate === null
+                ? " - " + formatNumber(term.open) + " open at this stage"
+                : " - " + formatNumber(term.counted) + " (" + formatNumber(term.open) + " open at " + term.name + " / " + formatRate(term.rate) + ")";
+            }).join("") + (plan - counted < 0
+              ? " is below 0, so nothing more has to be created here."
+              : " = " + formatNumber(stillExact) + (roundUp(stillExact) === stillExact ? "." : ", shown as " + formatCount(roundUp(stillExact)) + "."));
+            pipeline.lines.push(line);
+          }
+          return {
+            name: name,
+            planExact: plan,
+            plan: roundUp(plan),
+            open: open,
+            rateToWon: rateToWon,
+            becomes: becomes,
+            terms: terms,
+            counted: counted,
+            stillExact: stillExact,
+            still: roundUp(stillExact),
+          };
+        });
+        var missing = pipeline.rows.filter(function (row, index) {
+          return index < steps && row.open !== null && row.open > 0 && row.planExact === null;
+        });
+        if (missing.length > 0) {
+          pipeline.note = "The open count for " + joinNames(missing.map(function (row) {
+            return row.name;
+          })) + " cannot be carried forward until the rates named above are filled in.";
+        }
+        if (covered !== null && missing.length === 0) {
+          pipeline.covered = covered;
+          pipeline.left = Math.max(0, dealsExact - covered);
+          var first = pipeline.rows[0];
+          pipeline.sentence = covered === 0 ? "Every open count is 0, so nothing is taken off the plan." :
+            "Carried forward at the remaining rates, the open pipeline should become " + formatNumber(covered) + " " + names[steps] + ". The plan needs " +
+            formatNumber(dealsExact, 4) + (covered >= dealsExact
+              ? ", so the open pipeline covers all of it and no new " + names[0] + " has to be created."
+              : ", so " + formatNumber(dealsExact - covered) + " still have to come from new " + names[0] + "." +
+                (first.still === null ? "" : " That takes a " + names[0] + " count of " + formatCount(first.still) + ", not " + formatCount(first.plan) + "."));
+        }
+        if (pipeline.blended) {
+          pipeline.notes.push(
+            "A source has its own rates, so the open pipeline is carried at the plan's blended rate for each step: the count needed at the next stage divided by the count needed at this one."
+          );
+        }
+        // Whether what is open now has time to close inside the period, if
+        // each unit takes the full days from its stage.
+        var late = [];
+        var soon = [];
+        pipeline.rows.forEach(function (row, index) {
+          if (index >= steps || row.open === null || row.open === 0 || today === null || startDay === null) return;
+          var closes = today + roundUp(toClose[index]);
+          if (closes > endDay) late.push(row.name + " (" + plural(toClose[index], "day", "days") + ")");
+          else if (closes < startDay) soon.push(row.name + " (" + plural(toClose[index], "day", "days") + ")");
+        });
+        if (late.length > 0) {
+          pipeline.notes.push(
+            "Counting the full days from its stage, what is open at " + joinNames(late) + " would close after the period ends on " + formatDate(isoDate(endDay)) +
+              ". It is still counted, so take off what you do not expect to close in time."
+          );
+        }
+        if (soon.length > 0) {
+          pipeline.notes.push(
+            "Counting the full days from its stage, what is open at " + joinNames(soon) + " would close before the period starts on " + formatDate(state.start) +
+              ". A deal that closes before the period does not count toward this target, so leave out what you expect to close early."
+          );
+        }
+      }
+    }
+    var afterOpen = pipeline.usable && openCounts.some(function (value) {
+      return value !== null && value > 0;
+    });
+
+    // The creation calendar: for each stage, how many must be created in
+    // which calendar month so the deals close on plan. The deals of each
+    // month of the period, by the monthly weights, are taken to close evenly
+    // across that month's days. A stage's volume for those deals is created
+    // its days to the won deal earlier, so it is spread across the same
+    // number of days, shifted back, and each day lands in its calendar month.
+    var calendar = { available: startDay !== null, show: false, afterOpen: afterOpen, merged: false, lags: [], rows: [], before: null, past: null, note: "", sentences: [] };
+    if (startDay === null) calendar.note = "Enter the first day of the period to see the creation calendar.";
+    else if (dealsExact === null) calendar.note = "The creation calendar needs a revenue target and an average deal size first.";
+    else {
+      calendar.show = true;
+      var monthKey = function (day) {
+        var date = new Date(day * DAY);
+        return date.getUTCFullYear() * 12 + date.getUTCMonth();
+      };
+      var keyEnd = function (key) {
+        return Math.round(Date.UTC(Math.floor(key / 12), key - Math.floor(key / 12) * 12 + 1, 0) / DAY);
+      };
+      var keyLabel = function (key) {
+        return MONTHS[key - Math.floor(key / 12) * 12] + " " + Math.floor(key / 12);
+      };
+      var lastKey = monthKey(endDay);
+      var firstKey = monthKey(startDay - roundUp(toClose[0]));
+      var buckets = [];
+      for (var key = firstKey; key <= lastKey; key++) {
+        buckets.push(toCreate.map(function (value) {
+          return value === null ? null : 0;
+        }));
+      }
+      for (var m = 0; m < months; m++) {
+        var share = months === 1 ? 1 : monthly.months[m].share;
+        var opens = addMonths(startDay, m);
+        var length = addMonths(startDay, m + 1) - opens;
+        for (var stage = 0; stage < count; stage++) {
+          if (toCreate[stage] === null) continue;
+          var cursor = opens - roundUp(toClose[stage]);
+          var until = cursor + length - 1;
+          while (cursor <= until) {
+            var at = monthKey(cursor);
+            var chunk = Math.min(keyEnd(at), until) - cursor + 1;
+            buckets[at - firstKey][stage] += (toCreate[stage] * share * chunk) / length;
+            cursor += chunk;
+          }
+        }
+      }
+      // A very long cycle reaches back many years. The earliest months are added up in one row.
+      var skip = Math.max(0, buckets.length - MAX_CALENDAR_MONTHS);
+      var entries = [];
+      if (skip > 0) {
+        calendar.merged = true;
+        var sum = buckets[0].slice();
+        for (var b = 1; b < skip; b++) {
+          sum = sum.map(function (value, index) {
+            return value === null ? null : value + buckets[b][index];
+          });
+        }
+        entries.push({ label: "Before " + keyLabel(firstKey + skip), key: firstKey + skip - 1, exact: sum, merged: true });
+      }
+      for (var k = skip; k < buckets.length; k++) entries.push({ label: keyLabel(firstKey + k), key: firstKey + k, exact: buckets[k], merged: false });
+      var none = function () {
+        return toCreate.map(function (value) {
+          return value === null ? null : 0;
+        });
+      };
+      var beforeSum = none();
+      var pastSum = none();
+      var pastMonths = 0;
+      calendar.rows = entries.map(function (entry) {
+        var over = keyEnd(entry.key);
+        var before = over < startDay;
+        var past = today !== null && over < today;
+        var add = function (total) {
+          return total.map(function (value, index) {
+            return value === null ? null : value + entry.exact[index];
+          });
+        };
+        if (before) beforeSum = add(beforeSum);
+        if (past) {
+          pastSum = add(pastSum);
+          pastMonths += 1;
+        }
+        return {
+          label: entry.label,
+          merged: entry.merged,
+          exact: entry.exact,
+          counts: entry.exact.map(roundUp),
+          before: before,
+          past: past,
+          note: past && before ? "Already over, and before the period starts" : past ? "Already over" : before ? "Before the period starts" : "",
+        };
+      });
+      calendar.total = { exact: toCreate.slice(), counts: toCreate.map(roundUp) };
+      calendar.lags = names.map(function (name, index) {
+        return { name: name, days: roundUp(toClose[index]) };
+      });
+      var listed = function (total) {
+        var parts = [];
+        total.forEach(function (value, index) {
+          if (value !== null && value > 1e-9) parts.push(names[index] + " " + formatCount(roundUp(value)));
+        });
+        return parts;
+      };
+      var early = listed(beforeSum);
+      if (early.length > 0) {
+        calendar.before = { exact: beforeSum, counts: beforeSum.map(roundUp) };
+        calendar.sentences.push("To be created in months that end before the period starts on " + formatDate(state.start) + ": " + joinNames(early) + ".");
+      }
+      var gone = listed(pastSum);
+      if (gone.length > 0) {
+        calendar.past = { exact: pastSum, counts: pastSum.map(roundUp), months: pastMonths };
+        calendar.sentences.push(
+          "In months that are already over: " + joinNames(gone) + ". Whatever of that does not exist yet cannot close on plan at the stage lengths given."
+        );
+      }
+      calendar.note =
+        (months === 1 ? "The deals" : "Each month's deals, " + (monthly.even ? "with the months split evenly" : "by the monthly weights") + ",") +
+        " are taken to close evenly across the days of the month. Each stage is created its days to " + names[steps] + " earlier: " +
+        joinNames(calendar.lags.slice(0, steps).map(function (lag) {
+          return lag.name + " " + plural(lag.days, "day", "days");
+        })) + "." +
+        (blankDays === steps ? " No days between stages are set, so nothing is moved earlier." : "") +
+        (afterOpen ? " The counts are what still has to be created after the open pipeline, taken off every month in the same proportion." : "");
+    }
+
+    // The capacity check: what one stage asks of each rep each week, against
+    // a maximum typed in. There is no built-in maximum. A calendar month is
+    // taken as 52 / 12 weeks, like the rest of the page.
+    var capacity = {
+      active: false, compared: false, stage: null, name: "", max: null, reps: reps, afterOpen: afterOpen, exact: null, perWeek: null, perRepWeekExact: null, perRepWeek: null,
+      over: null, by: null, repsNeeded: null, months: [], overMonths: 0, peak: null, basis: "", sentence: "", monthSentence: "", note: "",
+    };
+    var typedMax = !isBlank(state.capacity.max);
+    capacity.active = state.capacity.stage !== "" || typedMax;
+    if (capacity.active && state.capacity.stage === "") capacity.note = "Choose a stage to check its figures for each rep each week.";
+    else if (capacity.active) {
+      var checkedStage = Number(state.capacity.stage);
+      capacity.stage = checkedStage;
+      capacity.name = names[checkedStage];
+      var most = null;
+      if (typedMax) {
+        most = toNumber(state.capacity.max);
+        if (most === null || most <= 0 || most > MAX_VALUE) {
+          warnings.push("The most " + capacity.name + " for each rep each week is not a number above 0, so nothing is compared with it.");
+          most = null;
+        }
+      }
+      capacity.max = most;
+      var load = toCreate[checkedStage];
+      if (reps === null) capacity.note = "Enter the number of reps to see the " + capacity.name + " figure for each rep each week.";
+      else if (load === null) capacity.note = "The capacity check needs a count for " + capacity.name + " first. See what is missing above.";
+      else {
+        capacity.compared = true;
+        var isOver = function (value) {
+          return most === null ? null : value > most * (1 + 1e-9);
+        };
+        var each = load / weeks / reps;
+        capacity.exact = load;
+        capacity.perWeek = roundUpTenth(load / weeks);
+        capacity.perRepWeekExact = each;
+        capacity.perRepWeek = roundUpTenth(each);
+        capacity.over = isOver(each);
+        capacity.by = capacity.over ? roundUpTenth(each - most) : null;
+        capacity.repsNeeded = most === null ? null : roundUpTenth(load / weeks / most);
+        capacity.basis =
+          formatNumber(load) + " " + capacity.name + (afterOpen ? " still to create" : "") + " / " + formatNumber(weeks) + " weeks / " + plural(reps, "rep", "reps") +
+          " = " + formatNumber(each, 4) + " for each rep each week" + (capacity.perRepWeek === each ? "." : ", shown rounded up as " + formatNumber(capacity.perRepWeek, 1) + ".");
+        capacity.sentence = most === null
+          ? "Spread over the " + formatNumber(weeks) + " weeks of the " + state.period + ", the plan needs " + formatNumber(capacity.perRepWeek, 1) + " " + capacity.name +
+            " for each rep each week. Type the most one rep can handle in a week to compare."
+          : capacity.over
+            ? "The plan needs more than the maximum. Spread over the " + formatNumber(weeks) + " weeks of the " + state.period + ", it needs " + formatNumber(capacity.perRepWeek, 1) + " " + capacity.name +
+              " for each rep each week, which is " + formatNumber(capacity.by, 1) + " more than the maximum of " + formatNumber(most) + " you typed. At " +
+              formatNumber(most) + " a week that volume takes " + formatNumber(capacity.repsNeeded, 1) + " reps, and the plan has " + formatNumber(reps) + "."
+            : "Spread over the " + formatNumber(weeks) + " weeks of the " + state.period + ", the plan needs " + formatNumber(capacity.perRepWeek, 1) + " " + capacity.name +
+              " for each rep each week, which is within the maximum of " + formatNumber(most) + " you typed.";
+        if (calendar.show) {
+          var busiest = null;
+          var overNames = [];
+          capacity.months = calendar.rows.map(function (row, index) {
+            // The row that adds up many early months is not one month, so it has no weekly figure.
+            var monthEach = row.merged ? null : row.exact[checkedStage] / WEEKS_PER_MONTH / reps;
+            var monthOver = monthEach === null ? null : isOver(monthEach);
+            var item = {
+              label: row.label,
+              exact: row.exact[checkedStage],
+              count: row.counts[checkedStage],
+              perRepWeekExact: monthEach,
+              perRepWeek: roundUpTenth(monthEach),
+              over: monthOver,
+              by: monthOver ? roundUpTenth(monthEach - most) : null,
+            };
+            if (monthEach !== null && (busiest === null || monthEach > busiest.perRepWeekExact)) {
+              busiest = item;
+              capacity.peak = index;
+            }
+            if (monthOver) overNames.push(item.label + " (by " + formatNumber(item.by, 1) + ")");
+            return item;
+          });
+          capacity.overMonths = overNames.length;
+          // With nothing in any month that is listed on its own, there is no busiest month.
+          if (busiest !== null && !(busiest.perRepWeekExact > 0)) {
+            busiest = null;
+            capacity.peak = null;
+          }
+          if (busiest !== null) {
+            var single = capacity.months.filter(function (item) {
+              return item.perRepWeekExact !== null;
+            }).length;
+            capacity.monthSentence =
+              "By the creation calendar the busiest month is " + busiest.label + ": " + formatCount(busiest.count) + " " + capacity.name + ", which is " +
+              formatNumber(busiest.perRepWeek, 1) + " for each rep each week." +
+              (most === null ? ""
+                : overNames.length === 0 ? " No month needs more than the maximum."
+                : (capacity.over ? " " : " The plan needs more than the maximum in some months: ") + overNames.length + " of " + single + (overNames.length === 1 ? " months needs" : " months need") + " more than the maximum of " + formatNumber(most) + ": " + joinNames(overNames) + ".");
+          }
+        }
+      }
+    }
+
     // Actuals so far against the plan. Optional: with no months done and no
     // counts typed, nothing here is active and nothing else changes. The plan
     // to date is each stage's exact count times the share of the months that
@@ -1044,6 +1420,9 @@
       monthly: monthly,
       spend: spend,
       progress: progress,
+      pipeline: pipeline,
+      calendar: calendar,
+      capacity: capacity,
     };
   }
 
@@ -1054,6 +1433,7 @@
     MAX_NAME: MAX_NAME,
     MAX_VALUE: MAX_VALUE,
     MAX_DAYS: MAX_DAYS,
+    MAX_CALENDAR_MONTHS: MAX_CALENDAR_MONTHS,
     DEFAULT_STAGES: DEFAULT_STAGES,
     DEFAULT_POINTS: DEFAULT_POINTS,
     PERIODS: PERIODS,
