@@ -1854,6 +1854,21 @@ test("the README's open pipeline and capacity figures match a real run", () => {
   assert.ok(readme.includes("`" + link.slice(link.indexOf("&o=")) + "`"));
 });
 
+test("the README says that the 1.1 over the maximum in its capacity example is an exact 1.0404 rounded up", () => {
+  const state = Object.assign(F.example(TODAY), { open: ["200", "50", "30", "10"], capacity: { stage: "2", max: "3" } });
+  const capacity = F.compute(state, TODAY).capacity;
+  const exact = capacity.perRepWeekExact - 3;
+  assert.equal(exact.toFixed(4), "1.0404");
+  assert.match(capacity.sentence, /it needs 4\.1 Meeting for each rep each week, which is 1\.1 more than the maximum of 3 you typed/);
+  assert.ok(
+    readme.includes(
+      capacity.basis +
+        ` The 1.1 is rounded up too: ${capacity.perRepWeekExact.toFixed(4)} - 3 = ${exact.toFixed(4)} over the maximum, shown rounded up as 1.1. It is worked out from the exact figure, not from the shown 4.1.`
+    )
+  );
+  assert.doesNotMatch(readme, /shown rounded up as 4\.1\.\n/);
+});
+
 test("the README keeps the limits of the three new features honest", () => {
   const limits = readme.slice(readme.indexOf("## Limits"), readme.indexOf("## Security"));
   assert.ok(limits.includes("Open pipeline is carried forward at the same rates as new volume."));

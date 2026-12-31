@@ -240,7 +240,7 @@ The capacity check, for Meeting against a maximum of 3:
 
 The plan needs more than the maximum. Spread over the 13 weeks of the quarter, it needs 4.1 Meeting for each rep each week, which is 1.1 more than the maximum of 3 you typed. At 3 a week that volume takes 5.4 reps, and the plan has 4.
 
-210.1 Meeting still to create / 13 weeks / 4 reps = 4.0404 for each rep each week, shown rounded up as 4.1.
+210.1 Meeting still to create / 13 weeks / 4 reps = 4.0404 for each rep each week, shown rounded up as 4.1. The 1.1 is rounded up too: 4.0404 - 3 = 1.0404 over the maximum, shown rounded up as 1.1. It is worked out from the exact figure, not from the shown 4.1.
 
 By the creation calendar the busiest month is Dec 2026: 95 Meeting, which is 5.5 for each rep each week. 2 of 7 months need more than the maximum of 3: Nov 2026 (by 0.4) and Dec 2026 (by 2.5).
 
@@ -333,7 +333,7 @@ Needs Node 20 or newer. No install step.
 node --test
 ```
 
-There are 815 tests. They run on Linux and Windows on every push.
+There are 816 tests. They run on Linux and Windows on every push.
 
 ## Files
 
