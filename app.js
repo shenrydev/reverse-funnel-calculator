@@ -21,6 +21,8 @@
   var weightPeriod = "";
   // The period and start date the "how much is done" choices were built for.
   var doneKey = null;
+  // The stage names the capacity check's choices were built for.
+  var capacityKey = null;
   var lastResult = null;
 
   function byId(id) {
@@ -216,6 +218,35 @@
     });
   }
 
+  // One open count for each stage before the last.
+  function buildOpen(state) {
+    var box = byId("open");
+    empty(box);
+    state.open.forEach(function (count, index) {
+      box.appendChild(field("", numberInput("open-" + index, count), "open-label-" + index));
+    });
+  }
+
+  // The choices of stage for the capacity check: one for each stage, by
+  // name. Built again only when a stage name or the number of stages changes.
+  function buildCapacity(state, names) {
+    var key = JSON.stringify(names);
+    var select = byId("capacity-stage");
+    if (key !== capacityKey) {
+      capacityKey = key;
+      empty(select);
+      var none = make("option", "", "Not set");
+      none.value = "";
+      select.appendChild(none);
+      names.forEach(function (name, index) {
+        var option = make("option", "", name);
+        option.value = String(index);
+        select.appendChild(option);
+      });
+    }
+    select.value = state.capacity.stage;
+  }
+
   // The labels that carry a stage or source name, or a month, follow what is typed.
   function refreshLabels(state) {
     var names = state.stages.map(function (stage, index) {
@@ -226,6 +257,10 @@
     byId("cost-label").textContent = "Cost for each " + names[0] + " (optional)";
     for (var stage = 0; stage < stageCount; stage++) byId("actual-label-" + stage).textContent = names[stage] + " count so far (optional)";
     buildDone(state);
+    for (var open = 0; open < stageCount - 1; open++) byId("open-label-" + open).textContent = names[open] + " open now (optional)";
+    buildCapacity(state, names);
+    byId("capacity-max-label").textContent =
+      "The most " + (state.capacity.stage === "" ? "of that stage" : names[Number(state.capacity.stage)]) + " one rep can handle in a week (optional)";
     for (var each = 0; each < sourceCount; each++) {
       byId("source-cost-label-" + each).textContent =
         (state.sources[each].name || "Source " + (each + 1)) + ": cost for each " + names[0] + " (optional, blank uses the overall cost)";
@@ -255,12 +290,16 @@
     byId("points").value = state.points;
     byId("whatif-deal").value = state.whatIf.deal;
     byId("cost").value = state.cost;
+    byId("capacity-max").value = state.capacity.max;
     buildStages(state);
     buildSources(state);
     buildWhatIf(state);
     buildWeights(state);
     buildActuals(state);
+    buildOpen(state);
     refreshLabels(state);
+    if (state.open.join("") !== "") byId("open-details").open = true;
+    if (state.capacity.stage + state.capacity.max !== "") byId("capacity-details").open = true;
     if (state.weights.join("") !== "") byId("weights-details").open = true;
     if (state.actuals.months + state.actuals.counts.join("") !== "") byId("actuals-details").open = true;
     var costs = state.cost + state.sources.map(function (source) {
@@ -278,6 +317,7 @@
     var sources = [];
     var whatIfRates = [];
     var counts = [];
+    var open = [];
     for (var i = 0; i < stageCount; i++) {
       var last = i === stageCount - 1;
       stages.push({
@@ -286,6 +326,7 @@
         days: last ? "" : byId("stage-days-" + i).value,
       });
       if (!last) whatIfRates.push(byId("whatif-rate-" + i).value);
+      if (!last) open.push(byId("open-" + i).value);
       counts.push(byId("actual-" + i).value);
     }
     for (var s = 0; s < sourceCount; s++) {
@@ -314,6 +355,8 @@
       weights: weights,
       cost: byId("cost").value,
       actuals: { months: byId("done").value, counts: counts },
+      open: open,
+      capacity: { stage: byId("capacity-stage").value, max: byId("capacity-max").value },
     });
   }
 
@@ -517,6 +560,68 @@
       headRow(byId("month-head"), byMonth.headers);
       byMonth.rows.forEach(function (cells, index) {
         tableRow(monthRows, cells[0], cells.slice(1), index === byMonth.rows.length - 1 ? "total" : "");
+      });
+    }
+
+    var pipeline = result.pipeline;
+    byId("open-block").hidden = !pipeline.active;
+    byId("open-sentence").textContent = pipeline.sentence || pipeline.note;
+    byId("open-wrap").hidden = !pipeline.usable;
+    byId("open-note").hidden = !pipeline.usable;
+    var openRows = byId("open-rows");
+    empty(openRows);
+    if (pipeline.usable) {
+      var inHand = Report.pipelineTable(result, Calc);
+      headRow(byId("open-head"), inHand.headers);
+      inHand.rows.forEach(function (cells) {
+        tableRow(openRows, cells[0], cells.slice(1));
+      });
+    }
+    list("open-lines", "open-lines-block", pipeline.lines);
+    var openNotes = byId("open-notes");
+    empty(openNotes);
+    // With a sentence above, a note that something cannot be carried goes in the list.
+    (pipeline.sentence && pipeline.note ? [pipeline.note] : []).concat(pipeline.notes).forEach(function (note) {
+      openNotes.appendChild(make("li", "", note));
+    });
+    openNotes.hidden = openNotes.firstChild === null;
+
+    var calendar = result.calendar;
+    byId("calendar-note").textContent = calendar.note;
+    byId("calendar-block").hidden = !calendar.show;
+    var calendarRows = byId("calendar-rows");
+    empty(calendarRows);
+    var calendarSentences = byId("calendar-sentences");
+    empty(calendarSentences);
+    if (calendar.show) {
+      var created = Report.calendarTable(result, Calc);
+      headRow(byId("calendar-head"), created.headers);
+      created.rows.forEach(function (cells, index) {
+        var month = calendar.rows[index];
+        tableRow(calendarRows, cells[0], cells.slice(1), index >= created.rows.length - created.totals ? "total" : month.past ? "flagged" : "");
+      });
+      calendar.sentences.forEach(function (sentence) {
+        calendarSentences.appendChild(make("li", "", sentence));
+      });
+    }
+    calendarSentences.hidden = calendarSentences.firstChild === null;
+
+    var capacity = result.capacity;
+    byId("capacity-block").hidden = !capacity.active;
+    byId("capacity-sentence").textContent = capacity.compared ? capacity.sentence : capacity.note;
+    byId("capacity-basis").textContent = capacity.basis;
+    byId("capacity-basis").hidden = capacity.basis === "";
+    byId("capacity-months").textContent = capacity.monthSentence;
+    byId("capacity-months").hidden = capacity.monthSentence === "";
+    byId("capacity-wrap").hidden = capacity.months.length === 0;
+    byId("capacity-note").hidden = !capacity.compared;
+    var capacityRows = byId("capacity-rows");
+    empty(capacityRows);
+    if (capacity.months.length > 0) {
+      var loads = Report.capacityTable(result, Calc);
+      headRow(byId("capacity-head"), loads.headers);
+      loads.rows.forEach(function (cells, index) {
+        tableRow(capacityRows, cells[0], cells.slice(1), capacity.months[index].over ? "flagged" : index === capacity.peak ? "most" : "");
       });
     }
 

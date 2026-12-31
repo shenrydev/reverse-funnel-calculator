@@ -165,6 +165,34 @@
             </div>
             <div id="actuals" class="pair"></div>
           </details>
+          <details id="open-details">
+            <summary>Open pipeline already in hand</summary>
+            <p class="help" id="open-help">
+              Optional. Type how many are open at each stage right now. Each count is carried
+              forward at the remaining rates and taken off what still has to be created, with the
+              arithmetic shown. Leave it all blank and nothing changes.
+            </p>
+            <div id="open" class="pair"></div>
+          </details>
+          <details id="capacity-details">
+            <summary>Capacity check: what one stage asks of each rep</summary>
+            <p class="help" id="capacity-help">
+              Optional. Choose a stage, such as the one where meetings are held, and type the most
+              of it one rep can handle in a week. The page says when the plan needs more than that,
+              and by how much. There is no built-in maximum: the only one is the number you type.
+              It uses the number of reps above.
+            </p>
+            <div class="pair">
+              <div class="field">
+                <label for="capacity-stage">Stage to check</label>
+                <select id="capacity-stage"></select>
+              </div>
+              <div class="field">
+                <label for="capacity-max" id="capacity-max-label">The most one rep can handle in a week (optional)</label>
+                <input id="capacity-max" type="number" inputmode="decimal" min="0" step="any" autocomplete="off" />
+              </div>
+            </div>
+          </details>
           <div class="field field-points">
             <label for="points">Sensitivity: move each rate up and down by this many points</label>
             <input id="points" type="number" inputmode="decimal" min="0" max="99" step="any" autocomplete="off" aria-describedby="points-help" />
@@ -305,9 +333,68 @@
           </div>
           <p class="help" id="month-help">
             Each month gets its share of every stage's count, rounded up on its own, so a column
-            can add up to a little more than its total. The weights do not move the create by
-            dates, which are for the period as a whole. Read this as a split of the volume, not as
-            a calendar of when to create it.
+            can add up to a little more than its total. This is a flat split of the volume: every
+            stage gets the same share in the same month. It is not when to create it. The creation
+            calendar is the table that moves each stage earlier by its days.
+          </p>
+        </div>
+
+        <div id="open-block" hidden>
+          <h3 id="open-title">Open pipeline already in hand</h3>
+          <p class="body" id="open-sentence"></p>
+          <div id="open-wrap" class="table-wrap" tabindex="0" role="region" aria-labelledby="open-title">
+            <table id="open-table">
+              <thead id="open-head"></thead>
+              <tbody id="open-rows"></tbody>
+            </table>
+          </div>
+          <div id="open-lines-block">
+            <h4 id="open-lines-title">The arithmetic, at full precision</h4>
+            <ul id="open-lines" class="notes" aria-labelledby="open-lines-title"></ul>
+          </div>
+          <ul id="open-notes" class="notes notes-warn" aria-label="Notes on the open pipeline"></ul>
+          <p class="help" id="open-note">
+            An open count at a stage is taken off that stage. An open count at a later stage has
+            already passed this one, so it is carried back at the plan's rate between the two
+            stages and taken off as well. Open pipeline is carried forward at the same rates as new
+            volume, and it is not checked against anything. This is arithmetic from the counts
+            typed in, not a forecast of what will close.
+          </p>
+        </div>
+
+        <h3 id="calendar-title">Creation calendar</h3>
+        <p class="body" id="calendar-note"></p>
+        <div id="calendar-block">
+          <div class="table-wrap" tabindex="0" role="region" aria-labelledby="calendar-title">
+            <table id="calendar-table">
+              <thead id="calendar-head"></thead>
+              <tbody id="calendar-rows"></tbody>
+            </table>
+          </div>
+          <ul id="calendar-sentences" class="notes notes-warn" aria-label="Notes on the creation calendar"></ul>
+          <p class="help" id="calendar-help">
+            Each cell is the count to create in that calendar month, rounded up on its own, so a
+            column can add up to a little more than its total. Every unit is taken to need exactly
+            the days typed for each step, and deals to close evenly across the days of a month.
+            Calendar days are counted, not working days.
+          </p>
+        </div>
+
+        <div id="capacity-block" hidden>
+          <h3 id="capacity-title">Capacity check</h3>
+          <p class="body" id="capacity-sentence"></p>
+          <p class="body" id="capacity-basis"></p>
+          <p class="body" id="capacity-months"></p>
+          <div id="capacity-wrap" class="table-wrap" tabindex="0" role="region" aria-labelledby="capacity-title">
+            <table id="capacity-table">
+              <thead id="capacity-head"></thead>
+              <tbody id="capacity-rows"></tbody>
+            </table>
+          </div>
+          <p class="help" id="capacity-note">
+            The maximum is the one you typed. The page has none of its own and does not say what a
+            rep should handle. A calendar month is taken as 52 / 12 weeks, and the volume is
+            divided evenly across the reps, with no ramp, territories or time off.
           </p>
         </div>
 
@@ -415,6 +502,26 @@
             shares. With no weights each month gets an even share.
           </li>
           <li>
+            <strong>Creation calendar</strong>: each month's deals are taken to close evenly
+            across that month's days. A stage's volume for those deals is created its days to the
+            won deal earlier, day for day, and each of those days is counted in its calendar
+            month. So a stage 96 days from the won deal is created across the days 96 days before
+            each day of the closing month.
+          </li>
+          <li>
+            <strong>Open pipeline</strong>: still to create at a stage = the count the plan needs
+            there - what is open at that stage - what is open at each later stage / the plan's
+            rate from this stage to that one, and never below 0. What an open count should become
+            = the count x the plan's rate from its stage to the won deal. With open pipeline
+            typed, the creation calendar and the capacity check use what is still to create.
+          </li>
+          <li>
+            <strong>Capacity check</strong>: for each rep each week = the stage's count to create
+            / the weeks in the period / the reps. For one calendar month it is that month's count
+            in the creation calendar / (52 / 12) weeks / the reps. Over by = that figure - the
+            maximum you typed. Reps it takes = the count each week / the maximum.
+          </li>
+          <li>
             <strong>Spend</strong> = the exact count at the top of the funnel x the cost you typed
             for one of them, source by source when the target is split. A month's spend is the
             total x that month's share. <strong>Cost for each deal</strong> = spend / the exact
@@ -431,9 +538,11 @@
           <li>There is no data about other companies in it. No rate on this page is a benchmark.</li>
           <li>Every deal is treated as the average size, and every stage as taking its average days. Real deals vary.</li>
           <li>Rates are treated as fixed. In practice a rate often drops when volume is pushed up.</li>
-          <li>The revenue target is all new deals. It does not know about pipeline you already have, renewals or expansion.</li>
+          <li>The revenue target is all new deals. Renewals and expansion are not known to it. Pipeline you already have counts only when you type it as open pipeline, and it is then carried at the same rates as new volume.</li>
           <li>Create by dates count calendar days, not working days, and take no account of holidays.</li>
-          <li>Monthly weights split the volume. They do not move the create by dates, and they are your own guess at the season, not a pattern the page found.</li>
+          <li>Monthly weights are your own guess at the season, not a pattern the page found. The by month table is a flat split. The creation calendar is the one that moves each stage earlier by its days.</li>
+          <li>The creation calendar takes every unit to need exactly the days you typed, and deals to close evenly across each month. Real stage lengths vary, so volume has to start earlier than shown to be safe.</li>
+          <li>The capacity check compares against the maximum you type and nothing else. It divides the volume evenly across reps and weeks.</li>
           <li>Spend covers only the cost you type for the top of the funnel, taken as the same for every unit. It leaves out pay, tools and every other cost, and it is not a budget.</li>
           <li>Actuals so far compare each stage with its own plan. Later stages lag the earlier ones, so being behind at the bottom early in a period is not always a problem, and the pace needed is not a forecast.</li>
           <li>Nothing is saved. Close or reload the page and the numbers are gone, unless you copied a link or downloaded a file.</li>
