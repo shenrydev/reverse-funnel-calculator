@@ -236,6 +236,8 @@ test("an old link reads into exactly the fields it always held", () => {
     delete copy.weights;
     delete copy.cost;
     delete copy.actuals;
+    delete copy.open;
+    delete copy.capacity;
     copy.sources.forEach((source) => delete source.cost);
     return copy;
   };
@@ -375,17 +377,17 @@ test("the well formed versions of those links are read", () => {
 
 test("a decoded link with weights and costs holds only short text, true or false, and lists", () => {
   const decoded = Share.decode(LINK);
-  assert.deepEqual(Object.keys(decoded).sort(), ["actuals", "cost", "deal", "period", "points", "reps", "sources", "stages", "start", "target", "weights", "whatIf"]);
+  assert.deepEqual(Object.keys(decoded).sort(), ["actuals", "capacity", "cost", "deal", "open", "period", "points", "reps", "sources", "stages", "start", "target", "weights", "whatIf"]);
   decoded.weights.concat([decoded.cost]).concat(decoded.sources.map((source) => source.cost)).forEach((value) => {
     assert.equal(typeof value, "string");
     assert.match(value, /^(\d{1,15}(\.\d{1,6})?)?$/);
   });
 });
 
-test("the reader knows thirteen keys and no others", () => {
+test("the reader knows fifteen keys and no others", () => {
   const source = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "share.js"), "utf8");
   assert.match(source, /var REQUIRED = \["v", "t", "p", "d", "a", "n", "k", "s"\];/);
-  assert.match(source, /var OPTIONAL = \["c", "w", "m", "x", "r"\];/);
+  assert.match(source, /var OPTIONAL = \["c", "w", "m", "x", "r", "o", "q"\];/);
   assert.match(source, /var VERSION = "1";/);
 });
 
@@ -724,6 +726,136 @@ test("the longest link with actuals in every place is still under the length lim
   assert.match(encoded, /&r=12:9/);
   assert.ok(encoded.length + 1 <= Share.MAX_LENGTH, String(encoded.length));
   assert.ok(Share.MAX_LENGTH - encoded.length < 300, String(encoded.length));
+  assert.deepEqual(F.normalize(Share.decode("#" + encoded)), F.normalize(state));
+  assert.equal(Share.check(F.normalize(state)).tooLong, false);
+});
+
+// The open pipeline and the capacity check: two optional keys, added last.
+
+const NEW_LINK = LINK + "&o=200/50/30/10&q=2:4";
+const withNew = (open, capacity) => Object.assign(example(), { open, capacity });
+
+test("the open pipeline and the capacity check travel as two optional keys at the end", () => {
+  const state = F.normalize(withNew(["200", "50", "30", "10"], { stage: "2", max: "4" }));
+  assert.equal(Share.encode(state), NEW_LINK);
+  assert.deepEqual(back(state), state);
+  assert.deepEqual(Share.decode(NEW_LINK).open, ["200", "50", "30", "10"]);
+  assert.deepEqual(Share.decode(NEW_LINK).capacity, { stage: "2", max: "4" });
+});
+
+test("a link with neither has no o key and no q key, so the example's link is what it was", () => {
+  assert.equal(Share.encode(example()), LINK);
+  assert.equal(Share.encode(F.normalize(withNew(["", "", "", ""], { stage: "", max: "" }))), LINK);
+  assert.doesNotMatch(Share.encode(example()), /&o=|&q=/);
+});
+
+test("a link made before the open pipeline and the capacity check existed reads with neither, and writes out as it was", () => {
+  for (const link of [OLD_LINK, LINK, ACTUALS_LINK, SMALL]) {
+    const decoded = Share.decode(link);
+    assert.ok(decoded.open.every((value) => value === ""), link);
+    assert.deepEqual(decoded.capacity, { stage: "", max: "" });
+    assert.equal(decoded.open.length, decoded.stages.length - 1);
+    assert.equal(Share.encode(F.normalize(decoded)), link);
+  }
+});
+
+test("an old link gives the same figures as before the three features, with every new part off", () => {
+  for (const link of [OLD_LINK, LINK, ACTUALS_LINK]) {
+    const result = F.compute(F.normalize(Share.decode(link)), TODAY);
+    assert.deepEqual(result.stages.map((stage) => stage.count), [4546, 720, 261, 131, 28]);
+    assert.deepEqual(result.stages.map((stage) => stage.createBy), ["2026-12-25", "2026-12-30", "2027-01-09", "2027-01-30", "2027-03-31"]);
+    assert.equal(result.pipeline.active, false);
+    assert.equal(result.capacity.active, false);
+    assert.equal(result.calendar.afterOpen, false);
+  }
+});
+
+test("open counts alone, a stage alone, and a maximum alone each make the trip", () => {
+  const onlyOpen = F.normalize(withNew(["", "50", "", ""], {}));
+  assert.ok(Share.encode(onlyOpen).endsWith("&o=/50//"));
+  assert.deepEqual(back(onlyOpen), onlyOpen);
+  const onlyStage = F.normalize(withNew([], { stage: "0", max: "" }));
+  assert.ok(Share.encode(onlyStage).endsWith("&q=0:"));
+  assert.deepEqual(back(onlyStage), onlyStage);
+  const onlyMax = F.normalize(withNew([], { stage: "", max: "7.5" }));
+  assert.ok(Share.encode(onlyMax).endsWith("&q=:7.5"));
+  assert.deepEqual(back(onlyMax), onlyMax);
+  const last = F.normalize(withNew([], { stage: "4", max: "1" }));
+  assert.ok(Share.encode(last).endsWith("&q=4:1"));
+  assert.deepEqual(back(last), last);
+});
+
+test("the two new keys can come in any place among the optional keys", () => {
+  const moved = OLD_LINK.replace("&c=", "&q=2:4&o=200/50/30/10&c=") + "&m=20/30/50&x=40:/60/";
+  assert.deepEqual(F.normalize(Share.decode(moved)), F.normalize(Share.decode(NEW_LINK)));
+});
+
+for (const [name, tail] of [
+  ["an open count that is markup", "&o=<img src=x onerror=alert(1)>"],
+  ["an open count that is a script address", "&o=javascript:alert(1)"],
+  ["a negative open count", "&o=-5"],
+  ["an open count in exponent form", "&o=1e5"],
+  ["too many open counts", "&o=1/2"],
+  ["an open count for the last stage", "&o=1/"],
+  ["an open count with too many digits", "&o=1234567890123456"],
+  ["two open keys", "&o=1&o=2"],
+  ["a capacity stage the funnel does not have", "&q=2:4"],
+  ["a capacity stage that is not a place", "&q=x:4"],
+  ["a capacity stage with a leading zero", "&q=01:4"],
+  ["a negative capacity stage", "&q=-1:4"],
+  ["a capacity stage of __proto__", "&q=__proto__:4"],
+  ["a maximum that is markup", "&q=1:<script>alert(1)</script>"],
+  ["a negative maximum", "&q=1:-4"],
+  ["a maximum in exponent form", "&q=1:1e9"],
+  ["a capacity key with no separator", "&q=14"],
+  ["a capacity key with an extra part", "&q=1:4:5"],
+  ["two capacity keys", "&q=1:4&q=0:2"],
+  ["an unknown key next to the new ones", "&o=1&z=1"],
+]) {
+  test(`a link with ${name} is refused whole`, () => {
+    assert.equal(Share.decode(QUARTER_LINK + tail), null);
+  });
+}
+
+test("the well formed versions of those two keys are read", () => {
+  assert.deepEqual(Share.decode(QUARTER_LINK + "&o=5").open, ["5"]);
+  assert.deepEqual(Share.decode(QUARTER_LINK + "&o=").open, [""]);
+  assert.deepEqual(Share.decode(QUARTER_LINK + "&o=0.5").open, ["0.5"]);
+  assert.deepEqual(Share.decode(QUARTER_LINK + "&q=1:4").capacity, { stage: "1", max: "4" });
+  assert.deepEqual(Share.decode(QUARTER_LINK + "&q=0:").capacity, { stage: "0", max: "" });
+  assert.deepEqual(Share.decode(QUARTER_LINK + "&q=:").capacity, { stage: "", max: "" });
+});
+
+test("a decoded link with the new keys holds only short text in them", () => {
+  const decoded = Share.decode(NEW_LINK);
+  decoded.open.concat([decoded.capacity.max]).forEach((value) => {
+    assert.equal(typeof value, "string");
+    assert.match(value, /^(\d{1,15}(\.\d{1,6})?)?$/);
+  });
+  assert.match(decoded.capacity.stage, /^[0-7]?$/);
+  assert.deepEqual(Object.keys(decoded.capacity).sort(), ["max", "stage"]);
+});
+
+test("an open count or a maximum the link cannot hold is never written as its own text, and is named at copy time", () => {
+  const state = F.normalize(withNew(["-5", "<b>", "33.3333333", "1e3"], { stage: "9", max: "-4" }));
+  const encoded = Share.encode(state);
+  assert.ok(encoded.endsWith("&o=//33.333333/"), encoded);
+  assert.doesNotMatch(encoded, /&q=|<|-5|1e3/);
+  const check = Share.check(state);
+  assert.deepEqual(check.refused, ["the open Lead count", "the open Qualified lead count", "the open Opportunity count", "the capacity maximum"]);
+  assert.deepEqual(check.rounded, ["the open Meeting count"]);
+  assert.deepEqual(Share.check(F.normalize(withNew(["200", "50", "30", "10"], { stage: "2", max: "4" }))), { refused: [], rounded: [], tooLong: false });
+});
+
+test("the longest link with open pipeline and a capacity check in every place is still under the length limit", () => {
+  const state = longest();
+  const full = "9".repeat(15) + "." + "9".repeat(6);
+  state.actuals = { months: "12", counts: Array(F.MAX_STAGES).fill(full) };
+  state.open = Array(F.MAX_STAGES - 1).fill(full);
+  state.capacity = { stage: String(F.MAX_STAGES - 1), max: full };
+  const encoded = Share.encode(F.normalize(state));
+  assert.match(encoded, /&o=9[^&]*&q=7:9/);
+  assert.ok(encoded.length + 1 <= Share.MAX_LENGTH, String(encoded.length));
   assert.deepEqual(F.normalize(Share.decode("#" + encoded)), F.normalize(state));
   assert.equal(Share.check(F.normalize(state)).tooLong, false);
 });

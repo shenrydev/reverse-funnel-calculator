@@ -21,8 +21,13 @@
 //   r=1:900/140//25/5   actuals so far, months done:count/count/... with one
 //                       place for each stage (optional, added with the
 //                       actuals so far)
-// A link made before m, x and r existed has none of them, and reads as it
-// always did.
+//   o=200/50/30/10     open pipeline, one place for each stage before the
+//                       last (optional, added with the open pipeline)
+//   q=2:4               capacity check, the place of the stage counted from
+//                       0:the most one rep can handle in a week (optional,
+//                       added with the capacity check)
+// A link made before m, x, r, o and q existed has none of them, and reads as
+// it always did.
 // A number is plain digits with an optional decimal part, at most 15 digits
 // before the point and 6 after. A name is percent encoded. Anything that is
 // not exactly this is ignored whole.
@@ -49,8 +54,9 @@
   var PERIOD = /^(month|quarter|year)$/;
   var MONTHS = { month: 1, quarter: 3, year: 12 };
   var REQUIRED = ["v", "t", "p", "d", "a", "n", "k", "s"];
-  var OPTIONAL = ["c", "w", "m", "x", "r"];
+  var OPTIONAL = ["c", "w", "m", "x", "r", "o", "q"];
   var DONE = /^(\d{1,2})?$/;
+  var PLACE = /^[0-7]?$/;
 
   // What a number field can hold that funnel.js reads as a number, without a
   // sign: "12", "12.", "12.5" or ".5".
@@ -149,6 +155,12 @@
     return count >= 1 && count <= months ? String(count) : "";
   }
 
+  // The place of a stage that the funnel has, counted from 0, or blank.
+  function stagePlace(value, count) {
+    var text = typeof value === "number" && isFinite(value) ? String(value) : typeof value === "string" ? value.trim() : "";
+    return /^[0-7]$/.test(text) && Number(text) < count ? text : "";
+  }
+
   // `state` is the set of inputs in the shape funnel.js normalize() returns.
   function encode(state) {
     var stages = state.stages;
@@ -187,6 +199,13 @@
     var done = monthsDone(actuals.months, months);
     var counts = rates(actuals.counts, stages.length);
     if (done !== "" || /\d/.test(counts)) parts.push("r=" + done + ":" + counts);
+    // The open pipeline, only when a count is typed.
+    var open = rates(state.open, steps);
+    if (/\d/.test(open)) parts.push("o=" + open);
+    // The capacity check, only when a stage is chosen or a maximum is typed.
+    var capacity = state.capacity || {};
+    var place = stagePlace(capacity.stage, stages.length);
+    if (place !== "" || number(capacity.max) !== "") parts.push("q=" + place + ":" + number(capacity.max));
     return parts.join("&");
   }
 
@@ -240,6 +259,8 @@
     stages.forEach(function (stage, index) {
       look(Array.isArray(actuals.counts) ? actuals.counts[index] : "", "the " + stageName(index) + " count so far");
     });
+    for (var o = 0; o < steps; o++) look(Array.isArray(state.open) ? state.open[o] : "", "the open " + stageName(o) + " count");
+    look((state.capacity || {}).max, "the capacity maximum");
     // The "#" in front counts towards the length the reader allows.
     return { refused: refused, rounded: rounded, tooLong: encode(state).length + 1 > MAX_LENGTH };
   }
@@ -358,6 +379,23 @@
       actuals = { months: pieces[0], counts: counts };
     }
 
+    // Open pipeline: one place for each stage before the last.
+    var open = [];
+    for (var o = 0; o < steps; o++) open.push("");
+    if ("o" in found) {
+      open = readRates(found.o, steps);
+      if (open === null) return null;
+    }
+
+    // The capacity check: the place of a stage the funnel has, then the maximum.
+    var capacity = { stage: "", max: "" };
+    if ("q" in found) {
+      var ends = found.q.split(":");
+      if (ends.length !== 2 || !PLACE.test(ends[0]) || !NUMBER.test(ends[1])) return null;
+      if (ends[0] !== "" && Number(ends[0]) >= stages.length) return null;
+      capacity = { stage: ends[0], max: ends[1] };
+    }
+
     return {
       target: found.t,
       period: found.p,
@@ -371,6 +409,8 @@
       weights: weights,
       cost: cost,
       actuals: actuals,
+      open: open,
+      capacity: capacity,
     };
   }
 
