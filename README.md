@@ -27,6 +27,9 @@ The built-in example, with made-up numbers, at 1280 pixels wide.
 - **Sensitivity:** a table of how the top of the funnel changes when each rate moves up or down by a number of points you set, and one sentence that names the step that matters most.
 - **What if:** a second scenario, such as a better close rate or a larger deal, side by side with the first, with the difference at every stage.
 - **Monthly weighting, for a seasonal business:** for a quarter or a year, give each month a weight. A table of month by stage shows the count each month carries. The weights are normalised, so 2, 3 and 5 mean the same as 20, 30 and 50. Leave them blank for an even split.
+- **A creation calendar that respects stage lag:** for each stage, how many must be created in which calendar month so the deals close on plan, months before the period starts included. It uses the days between stages and the monthly weights you already typed, and says how much falls before the period and in months that are already over.
+- **Open pipeline already in hand:** type how many are open at each stage right now. Each count is carried forward at the remaining rates and taken off what still has to be created, with every line of the arithmetic shown. Leave it blank and nothing changes.
+- **Capacity check:** choose a stage and type the most of it one rep can handle in a week, such as meetings held. The page shows the figure for each rep each week, across the period and for each calendar month, and says plainly when the plan needs more than your maximum and by how much. There is no built-in maximum.
 - **Spend needed:** type what one lead costs you, overall or for each source, and see the spend the plan implies in total, for each month and for each source, and the cost that works out to for each deal. It is arithmetic from your own cost.
 - **A funnel chart and a table:** the chart is drawn by the page itself, and the same numbers are in a table under it and in the chart's text description.
 - **Says what is missing:** a blank rate or a rate of 0% never produces a wrong number. The stages that depend on it show "Not available" and the page says which rate to fill in.
@@ -57,6 +60,9 @@ Use any one currency and leave out the symbol. Every number the page opens with 
 - **Sensitivity:** one step's rate is moved up and down by the number of points you set, in every source at once, and the top of the funnel is worked out again. A point is one percent of the stage before, so 20% up 5 points is 25%. A move that would take a rate to 0% or below, or over 100%, is shown as "Not possible". The step that matters most is the one where the same gain cuts the top of the funnel the most.
 - **What if:** the same math with the rates and the deal size you changed. A source with its own rates moves by the same number of points as the main rate did.
 - **By month:** a month's share = its weight / the sum of the weights. A month's count at a stage = the stage's exact count x that share. With no weights each month's share is 1 / the months in the period. A period of one month has nothing to weight.
+- **Creation calendar:** each month's deals, by the monthly weights, are taken to close evenly across the days of that month. A stage's volume for those deals is created its days to the won deal earlier, day for day, and each of those days is counted in its calendar month. So with 60 days from a stage to the won deal, the volume behind the deals of March 1 to March 31, 2027 is created December 31 to January 30, one thirty-first of it each day. The last day a stage is created on is its create by date.
+- **Open pipeline:** what an open count should become = the count x the plan's rate from its stage to the won deal. Still to create at a stage = the count the plan needs there - what is open at that stage - what is open at each later stage / the plan's rate from this stage to that one, and never below 0. An open opportunity has already been a meeting, so with a 50% rate from meeting to opportunity it counts as 2 meetings that no longer have to be held. The plan's rate between two stages is the later stage's count needed / the earlier stage's, which is the main rates multiplied together, or the blend of the sources when a source has its own. The first stage still to create is the same figure as working the funnel back from the deals the open pipeline does not cover. With open pipeline typed, the creation calendar and the capacity check use what is still to create, taken off every month in the same proportion.
+- **Capacity check:** for each rep each week = the stage's count to create / the weeks in the period / the reps. For one calendar month it is that month's count in the creation calendar / (52 / 12) weeks / the reps. Over by = that figure - the maximum you typed. Reps it takes = the count each week / the maximum.
 - **Spend** = the exact count at the first stage x the cost you typed for one of them. When the target is split, each source's count is multiplied by its own cost, or by the overall cost if it has none, and the results are added up. A month's spend = the total x that month's share. **Cost for each deal** = spend / the exact deals figure. The what-if's spend is the same sum with the what-if's counts.
 
 ### Odd weights and costs
@@ -80,6 +86,22 @@ Use any one currency and leave out the symbol. Every number the page opens with 
 - **A period of one month:** the only choice is the whole month.
 - **The period is changed:** how much is done is cleared, and so are the monthly weights, because a month of the old period means nothing in the new one. The page says so. The counts are kept.
 
+### Odd open counts and capacity
+
+- **Every open count blank:** nothing is shown and nothing else changes.
+- **An open count of 0:** a real count. It takes nothing off.
+- **An open count that is negative or not a number:** left out, and the page names the stage.
+- **More open than the plan needs:** still to create is 0, never below, and the line of arithmetic says so.
+- **Open pipeline that cannot close in time:** if today plus the full days from a stage is after the period ends, the page names the stage. It is still counted. The same goes for open pipeline that would close before the period starts.
+- **The last stage:** it has no open count, because a won deal is not open. Every deal still has to be won, so its still to create is the whole plan.
+- **No stage chosen for the capacity check:** nothing is shown. A maximum with no stage asks for the stage.
+- **No maximum:** the figures are shown and nothing is judged.
+- **A maximum of 0, a negative one or text:** nothing is compared with it, and the page says so.
+- **No reps:** the capacity check asks for the number of reps.
+- **No start date:** there is no creation calendar, and the capacity check gives only the figure across the period.
+- **A cycle of many years:** the calendar lists the last 36 calendar months one by one and adds up everything earlier in one row.
+- **A stage is added or removed:** each open count and the capacity check stay with their own stage. Removing the stage that is checked clears the choice.
+
 ### Rounding
 
 Every figure is worked out at full precision. Nothing is rounded along the way.
@@ -91,8 +113,10 @@ Every figure is worked out at full precision. Nothing is rounded along the way.
 - A month's count is rounded up on its own from its exact figure, so a column of the by month table can add up to a little more than its total.
 - Planned by now and still needed are rounded up on their own from their exact figures. The pace figures are rounded up to one decimal. Of plan to date uses the exact planned figure, so it can differ slightly from the count so far divided by the shown one.
 - Spend is never rounded up. It comes from the exact count, not the shown one, so it can be slightly less than the shown count times the cost. It is shown to two decimals. The months and the sources add up to the total.
+- A cell of the creation calendar is rounded up on its own from its exact figure, so a column can add up to a little more than its total. Still to create is rounded up from its exact figure, not from the shown plan count minus the open count.
+- The capacity figures are rounded up to one decimal. Over by is worked out from the exact figure and then rounded up, so it can differ by 0.1 from the shown figure minus the maximum. Whether the plan is over the maximum is decided on the exact figure.
 - A create by date uses whole days. Part of a day is rounded up, so the date is never late.
-- The CSV download has both the exact figure and the rounded up count for each stage. When there are weights or a spend, the months and the spend follow the stage rows as two more blocks. A block for the sources follows when the target is split, and a block for the actuals when a month is chosen.
+- The CSV download has both the exact figure and the rounded up count for each stage. When there are weights or a spend, the months and the spend follow the stage rows as two more blocks. A block for the sources follows when the target is split, and a block for the actuals when a month is chosen. The open pipeline, the creation calendar and the capacity check each add a block after all of those, so every row that was in the file before them is where it was.
 
 ## The example
 
@@ -159,6 +183,79 @@ The example's cost is 40 for each lead, and 60 for an outbound one. Like every n
 
 At the cost you typed, the plan implies a spend of 237,373.74 for the quarter. That is 8,545.45 for each deal: 237,373.74 / 27.7778 deals. In the what-if the spend is 190,946.5, which is 46,427.24 less than the base. That is 6,874.07 for each deal.
 
+The creation calendar puts each stage in the calendar months it has to be created in:
+
+Each month's deals, by the monthly weights, are taken to close evenly across the days of the month. Each stage is created its days to Closed won earlier: Lead 96 days, Qualified lead 91 days, Meeting 81 days and Opportunity 60 days.
+
+| Create in | Lead | Qualified lead | Meeting | Opportunity | Closed won | Note |
+|---|---|---|---|---|---|---|
+| Sep 2026 | 118 | 0 | 0 | 0 | 0 | Already over, and before the period starts |
+| Oct 2026 | 987 | 140 | 34 | 0 | 0 | Already over, and before the period starts |
+| Nov 2026 | 1,609 | 233 | 72 | 25 | 0 | Already over, and before the period starts |
+| Dec 2026 | 1,833 | 349 | 118 | 43 | 0 | Before the period starts |
+| Jan 2027 | 0 | 0 | 38 | 63 | 6 |  |
+| Feb 2027 | 0 | 0 | 0 | 0 | 9 |  |
+| Mar 2027 | 0 | 0 | 0 | 0 | 14 |  |
+| Before the period starts | 4,546 | 720 | 223 | 68 | 0 |  |
+| Whole plan | 4,546 | 720 | 261 | 131 | 28 |  |
+
+- To be created in months that end before the period starts on Jan 1, 2027: Lead 4,546, Qualified lead 720, Meeting 223 and Opportunity 68.
+- In months that are already over: Lead 2,713, Qualified lead 372, Meeting 105 and Opportunity 25. Whatever of that does not exist yet cannot close on plan at the stage lengths given.
+
+The by month table above puts 910 leads in January. The calendar puts none there: with 96 days from a lead to a won deal, every lead behind this quarter's deals is due before the quarter starts.
+
+### The example with open pipeline and a capacity check
+
+The example has neither. To see them, load the example, type open counts of 200, 50, 30 and 10, choose Meeting as the stage to check and type a maximum of 3. Like every number in the example, those are made up.
+
+Carried forward at the remaining rates, the open pipeline should become 8.49 Closed won. The plan needs 27.7778, so 19.29 still have to come from new Lead. That takes a Lead count of 3,156, not 4,546.
+
+| Stage | Plan needs | Open now | Rate from here to Closed won | Should become Closed won | Open here or later, counted here | Still to create |
+|---|---|---|---|---|---|---|
+| Lead | 4,546 | 200 | 0.6111% | 1.22 | 1,389.58 | 3,156 |
+| Qualified lead | 720 | 50 | 3.8596% | 1.93 | 188.35 | 532 |
+| Meeting | 261 | 30 | 10.6796% | 3.2 | 50 | 211 |
+| Opportunity | 131 | 10 | 21.3592% | 2.14 | 10 | 121 |
+| Closed won | 28 |  |  |  |  | 28 |
+
+The arithmetic, at full precision:
+
+- Lead: 4,545.45 needed - 200 open at this stage - 315.79 (50 open at Qualified lead / 15.8333%) - 524.27 (30 open at Meeting / 5.7222%) - 349.51 (10 open at Opportunity / 2.8611%) = 3,155.88, shown as 3,156.
+- Qualified lead: 719.7 needed - 50 open at this stage - 83.01 (30 open at Meeting / 36.1404%) - 55.34 (10 open at Opportunity / 18.0702%) = 531.35, shown as 532.
+- Meeting: 260.1 needed - 30 open at this stage - 20 (10 open at Opportunity / 50%) = 210.1, shown as 211.
+- Opportunity: 130.05 needed - 10 open at this stage = 120.05, shown as 121.
+
+The page adds two notes:
+
+- A source has its own rates, so the open pipeline is carried at the plan's blended rate for each step: the count needed at the next stage divided by the count needed at this one.
+- Counting the full days from its stage, what is open at Lead (96 days) would close after the period ends on Mar 31, 2027. It is still counted, so take off what you do not expect to close in time.
+
+The creation calendar then holds what is still to create, and its last row reads:
+
+| Create in | Lead | Qualified lead | Meeting | Opportunity | Closed won | Note |
+|---|---|---|---|---|---|---|
+| Still to create | 3,156 | 532 | 211 | 121 | 28 |  |
+
+The capacity check, for Meeting against a maximum of 3:
+
+The plan needs more than the maximum. Spread over the 13 weeks of the quarter, it needs 4.1 Meeting for each rep each week, which is 1.1 more than the maximum of 3 you typed. At 3 a week that volume takes 5.4 reps, and the plan has 4.
+
+210.1 Meeting still to create / 13 weeks / 4 reps = 4.0404 for each rep each week, shown rounded up as 4.1.
+
+By the creation calendar the busiest month is Dec 2026: 95 Meeting, which is 5.5 for each rep each week. 2 of 7 months need more than the maximum of 3: Nov 2026 (by 0.4) and Dec 2026 (by 2.5).
+
+| Create in | Meeting | For each rep each week | Against the maximum of 3 |
+|---|---|---|---|
+| Sep 2026 | 0 | 0 | Within |
+| Oct 2026 | 28 | 1.6 | Within |
+| Nov 2026 | 58 | 3.4 | Over by 0.4 |
+| Dec 2026 | 95 | 5.5 | Over by 2.5 |
+| Jan 2027 | 31 | 1.8 | Within |
+| Feb 2027 | 0 | 0 | Within |
+| Mar 2027 | 0 | 0 | Within |
+
+A link to those inputs ends in `&o=200/50/30/10&q=2:3`. A link with neither is the same text it was before they existed.
+
 ### The example with actuals
 
 The example has no actuals, because its quarter has not started. To see them, load the example, choose "1 of 3 months" and type counts so far of 800, 150, 30, 20 and 4. Like every number in the example, those are made up.
@@ -193,13 +290,21 @@ Details and how to check it yourself are in [SECURITY.md](SECURITY.md).
 - It is not a benchmark. There is no data about other companies in it, and no rate on the page says what a rate should be.
 - Every deal is treated as the average size, and every stage as taking its average days. Real deals vary, and a few large or slow ones can move the result.
 - Rates are treated as fixed. In practice a rate often drops when volume is pushed up, so the top of the funnel may need to be larger than shown.
-- The revenue target is all new deals. The tool does not know about pipeline you already have, renewals or expansion. Take those off the target first.
+- The revenue target is all new deals. The tool does not know about renewals or expansion. Take those off the target first. Pipeline you already have counts only when you type it as open pipeline.
+- Open pipeline is carried forward at the same rates as new volume. Deals that are already far along often convert at a different rate, and the tool has no way to know yours. Type only what you expect to be worked.
+- Open pipeline is one count for each stage, not split by source. When a source has its own rates it is carried at the plan's blended rate.
+- Open pipeline is taken off every month of the creation calendar in the same proportion. In practice it closes sooner than new volume, so the early months may need less than shown and the late months more.
+- The page does not know how long an open deal has been in its stage. Its check on whether open pipeline can close in time counts the full days from the stage.
 - A create by date is the latest date for the last of a stage's volume. Most of the volume has to exist earlier.
 - Create by dates count calendar days, not working days, and take no account of holidays.
 - Stage days are the same for every source. Only the rates can differ by source.
 - Monthly weights are your own guess at the season. The tool has no data that says what a season looks like, and it does not check the weights against anything.
-- The weights split the volume. They do not move the create by dates, which are for the period as a whole, so the by month table is a split and not a calendar of when to create each lead.
-- Every stage is split by the same weights. A real funnel lags: the leads behind a strong month's deals come in earlier.
+- The by month table is a flat split: every stage gets the same share in the same month. It is kept because the spend and the actuals use it. The creation calendar is the table that respects lag, by moving each stage earlier by its days.
+- The creation calendar takes every unit to need exactly the days you typed for each step, and deals to close evenly across the days of each month. Real stage lengths vary, so some volume has to exist earlier than shown.
+- The creation calendar needs a start date and the days between stages. With no days typed nothing is moved, and it is the flat split.
+- The capacity check compares against the maximum you type and nothing else. The tool holds no figure for what a rep can handle and does not say whether yours is reasonable.
+- The capacity check divides the volume evenly across reps and across the weeks of a period or a month, with a month taken as 52 / 12 weeks. It checks one stage at a time and takes each unit of it as the same amount of work.
+- The capacity figure across the period divides by the weeks of the period, although much of a stage's volume is created before the period starts. The figures by calendar month are the ones that follow the creation calendar.
 - Spend is arithmetic from the cost you type. It is not a budget, a quote or a forecast of what leads will cost.
 - The cost is taken as the same for every lead, however many you need. In practice the next lead often costs more than the last one, so the spend may need to be larger than shown.
 - Spend covers the first stage only, at the cost you typed. It leaves out pay, tools, and anything spent further down the funnel.
@@ -213,7 +318,7 @@ Details and how to check it yourself are in [SECURITY.md](SECURITY.md).
 - Per rep figures divide evenly. They do not know about ramp, territories or time off.
 - A stage or source name can be up to 40 characters.
 - A shared link holds numbers of 0 or more with at most 15 digits before the point and 6 after. A number with more decimals is rounded to 6 in the link and the page says which. A value the link cannot hold stops the copy, and the page names the field.
-- A shared link carries every input, the revenue target, any cost and any count so far included. Anyone who has the link can read them.
+- A shared link carries every input, the revenue target, any cost, any count so far, any open count and any capacity maximum included. Anyone who has the link can read them.
 - Nothing is saved. Close or reload the page and the numbers are gone, unless you copied a link or downloaded the file.
 
 ## Security
@@ -228,14 +333,14 @@ Needs Node 20 or newer. No install step.
 node --test
 ```
 
-There are 702 tests. They run on Linux and Windows on every push.
+There are 815 tests. They run on Linux and Windows on every push.
 
 ## Files
 
 | File | What it is |
 |---|---|
 | `index.html` | The page |
-| `funnel.js` | The math: numbers, rounding, dates, the funnel, sources and each one's own funnel, sensitivity, the what-if, monthly weights, spend, actuals so far and the example. No DOM |
+| `funnel.js` | The math: numbers, rounding, dates, the funnel, sources and each one's own funnel, sensitivity, the what-if, monthly weights, spend, actuals so far, open pipeline, the creation calendar, the capacity check and the example. No DOM |
 | `share.js` | Packs the inputs into a link and reads them back, refusing anything malformed, and says which fields a link cannot carry |
 | `report.js` | Builds the Markdown summary and the CSV rows, and escapes every typed name |
 | `csv.js` | Writes CSV text and makes formula cells safe |

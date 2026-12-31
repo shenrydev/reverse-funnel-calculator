@@ -30,6 +30,13 @@ function listFiles(dir, prefix) {
   });
   return found.sort();
 }
+// The download as it was before the open pipeline, the creation calendar and
+// the capacity check added their blocks, which always come last.
+function olderLines(text) {
+  const lines = text.split("\r\n");
+  const at = lines.findIndex((line) => /^(Open pipeline|Creation calendar|Capacity check),/.test(line));
+  return at < 0 ? lines : lines.slice(0, at - 1);
+}
 const files = listFiles(root, "");
 const textFiles = files.filter((name) => !/\.png$/.test(name));
 
@@ -373,7 +380,7 @@ test("text that carries a typed name wraps, so one long word cannot push a narro
 
 test("every control on the page has a label, and every button has words on it", () => {
   const ids = [...html.matchAll(/<(?:input|select|textarea|progress)\b[^>]*\sid="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(ids, ["target", "deal", "period", "start", "reps", "whatif-deal", "cost", "done", "points", "copy-text"]);
+  assert.deepEqual(ids, ["target", "deal", "period", "start", "reps", "whatif-deal", "cost", "done", "capacity-stage", "capacity-max", "points", "copy-text"]);
   ids.forEach((id) => assert.match(html, new RegExp(`<label for="${id}"`), `${id} has no label`));
   const buttons = [...html.matchAll(/<button\b[^>]*>([^<]*)<\/button>/g)];
   assert.equal(buttons.length, 8);
@@ -385,13 +392,13 @@ test("every control on the page has a label, and every button has words on it", 
 
 test("every table that can scroll sideways can be reached and scrolled from the keyboard", () => {
   const wraps = [...html.matchAll(/<div\b([^>]*class="table-wrap"[^>]*)>/g)].map((m) => m[1]);
-  assert.equal(wraps.length, 10);
+  assert.equal(wraps.length, 13);
   wraps.forEach((attrs) => {
     assert.match(attrs, /tabindex="0"/);
     assert.match(attrs, /role="region"/);
     assert.match(attrs, /aria-labelledby="[a-z-]+"/);
   });
-  assert.equal(html.match(/<table\b/g).length, 10);
+  assert.equal(html.match(/<table\b/g).length, 13);
   assert.match(html, /<div id="chart" class="funnel-chart" role="img"><\/div>/);
 });
 
@@ -835,6 +842,13 @@ for (const [name, fragment] of [
   ["a month done that the period does not have", "#v=1&t=7&p=quarter&d=&a=1&n=&k=5&s=A:50:,B::&r=4:1/1"],
   ["a month done that is a script", "#v=1&t=7&p=quarter&d=&a=1&n=&k=5&s=A:50:,B::&r=<script>alert(1)</script>:1/1"],
   ["a count so far for a stage that is not there", "#v=1&t=7&p=quarter&d=&a=1&n=&k=5&s=A:50:,B::&r=1:1/1/1"],
+  ["an open count that is markup", "#v=1&t=7&p=quarter&d=&a=1&n=&k=5&s=A:50:,B::&o=<img src=x onerror=alert(1)>"],
+  ["an open count that is negative", "#v=1&t=7&p=quarter&d=&a=1&n=&k=5&s=A:50:,B::&o=-1"],
+  ["an open count for a stage that is not there", "#v=1&t=7&p=quarter&d=&a=1&n=&k=5&s=A:50:,B::&o=1/1"],
+  ["a capacity stage that is not there", "#v=1&t=7&p=quarter&d=&a=1&n=&k=5&s=A:50:,B::&q=5:4"],
+  ["a capacity stage that is a script", "#v=1&t=7&p=quarter&d=&a=1&n=&k=5&s=A:50:,B::&q=<script>alert(1)</script>:4"],
+  ["a capacity maximum that is markup", "#v=1&t=7&p=quarter&d=&a=1&n=&k=5&s=A:50:,B::&q=1:<svg onload=alert(1)>"],
+  ["a capacity maximum that is negative", "#v=1&t=7&p=quarter&d=&a=1&n=&k=5&s=A:50:,B::&q=1:-4"],
 ]) {
   test(`a link with ${name} changes nothing on the page`, () => {
     const page = openPage(fragment);
@@ -881,7 +895,7 @@ test("hostile stage and source names only ever land as plain text, escaped in Ma
   assert.doesNotMatch(summary, /<|>/);
   page.click("save-csv");
   assert.deepEqual(page.downloads.map((file) => file.name), ["reverse-funnel-stages.csv"]);
-  const lines = page.downloads[0].text.split("\r\n");
+  const lines = olderLines(page.downloads[0].text);
   assert.equal(lines.length, 24);
   assert.ok(lines[0].startsWith("\ufeffStage,Rate to next stage %,"));
   assert.ok(lines[1].startsWith('"\'=HYPERLINK(""http://bad.example"")<b>x</b>",25,5,'), lines[1].slice(0, 60));
@@ -992,7 +1006,7 @@ test("a link made before weights and costs existed opens as it always did, with 
   assert.deepEqual(page.copied, [PAGE + OLD_EXAMPLE_LINK]);
   // Its download is the stage rows and the block for the sources it has.
   page.click("save-csv");
-  assert.equal(page.downloads[0].text.split("\r\n").length, 11);
+  assert.equal(olderLines(page.downloads[0].text).length, 11);
   assert.doesNotMatch(page.downloads[0].text, /Month,|Spend|Actuals so far/);
 });
 
@@ -1420,7 +1434,7 @@ test("hostile names in the source funnel and the actuals only ever land as plain
   assert.ok(summary.includes("| &lt;script&gt;alert(1)&lt;/script&gt;\\[x\\](y) | 50% | 250,000 |"));
   assert.doesNotMatch(summary, /<|>/);
   page.click("save-csv");
-  const lines = page.downloads[0].text.split("\r\n");
+  const lines = olderLines(page.downloads[0].text);
   assert.equal(lines.length, 31);
   assert.ok(lines[21].startsWith("<script>alert(1)</script>[x](y),50,250000,"));
   assert.ok(lines[26].startsWith('"\'=HYPERLINK(""http://bad.example"")<b>x</b>",1,2,'), lines[26]);
@@ -1437,7 +1451,7 @@ test("the copied summary and the download carry each source's funnel and the act
   assert.ok(page.copied[0].includes("### Actuals so far against the plan\n"));
   assert.ok(page.copied[0].includes("| Meeting | 53 | 30 | Behind by 23 | 57.67% | 231 | 115.1 | 26.6 | 104.1 |"));
   page.click("save-csv");
-  const lines = page.downloads[0].text.split("\r\n");
+  const lines = olderLines(page.downloads[0].text);
   assert.equal(lines.length, 31);
   assert.equal(lines[22], "Outbound,30,150000,8.333333333333334,10,30,50,20,0.3,333.33333333333337,2777.7777777777774,61.11111111111111,,,,");
   assert.equal(lines[28], "Meeting,1,2,52.02020202020202,53,30,-23,57.66990291262136,230.1010101010101,115.1,26.6,104.1,,,,");
@@ -1460,9 +1474,395 @@ test("the page says what the actuals are and are not, in the same words as the s
   assert.doesNotMatch(progress, /today|Date/);
 });
 
+// The creation calendar, the open pipeline and the capacity check, on the page.
+
+const NEW_LINK = EXAMPLE_LINK + "&o=200/50/30/10&q=2:3";
+const choices = (page, id) => page.get(id).children.map((option) => [option.value, option.textContent]);
+const items = (page, id) => page.get(id).children.map((item) => item.textContent);
+
+test("a fresh page has an open count field for each stage before the last, a choice of stage, and no new block", () => {
+  const page = openPage();
+  assert.equal(page.get("open").children.length, 4);
+  assert.deepEqual([0, 1, 2, 3].map((index) => page.get("open-" + index).value), ["", "", "", ""]);
+  assert.equal(page.get("open-4"), undefined);
+  assert.equal(page.text("open-label-0"), "Lead open now (optional)");
+  assert.equal(page.text("open-label-3"), "Opportunity open now (optional)");
+  assert.deepEqual(choices(page, "capacity-stage"), [["", "Not set"], ["0", "Lead"], ["1", "Qualified lead"], ["2", "Meeting"], ["3", "Opportunity"], ["4", "Closed won"]]);
+  assert.equal(page.get("capacity-stage").value, "");
+  assert.equal(page.get("capacity-max").value, "");
+  assert.equal(page.text("capacity-max-label"), "The most of that stage one rep can handle in a week (optional)");
+  assert.equal(page.get("open-block").hidden, true);
+  assert.equal(page.get("capacity-block").hidden, true);
+  assert.equal(page.get("calendar-block").hidden, true);
+  assert.equal(page.text("calendar-note"), "The creation calendar needs a revenue target and an average deal size first.");
+  assert.notEqual(page.get("open-details").open, true);
+  assert.notEqual(page.get("capacity-details").open, true);
+});
+
+test("the example shows the creation calendar, with the months that are over marked and the totals at the foot", () => {
+  const page = openPage();
+  page.click("load-example");
+  assert.equal(page.get("calendar-block").hidden, false);
+  assert.deepEqual(page.rows("calendar-head"), [["Create in", "Lead", "Qualified lead", "Meeting", "Opportunity", "Closed won", "Note"]]);
+  assert.deepEqual(page.rows("calendar-rows"), [
+    ["Sep 2026", "118", "0", "0", "0", "0", "Already over, and before the period starts"],
+    ["Oct 2026", "987", "140", "34", "0", "0", "Already over, and before the period starts"],
+    ["Nov 2026", "1,609", "233", "72", "25", "0", "Already over, and before the period starts"],
+    ["Dec 2026", "1,833", "349", "118", "43", "0", "Before the period starts"],
+    ["Jan 2027", "0", "0", "38", "63", "6", ""],
+    ["Feb 2027", "0", "0", "0", "0", "9", ""],
+    ["Mar 2027", "0", "0", "0", "0", "14", ""],
+    ["Before the period starts", "4,546", "720", "223", "68", "0", ""],
+    ["Whole plan", "4,546", "720", "261", "131", "28", ""],
+  ]);
+  assert.deepEqual(page.get("calendar-rows").children.map((row) => row.className), ["flagged", "flagged", "flagged", "", "", "", "", "total", "total"]);
+  assert.equal(items(page, "calendar-sentences").length, 2);
+  assert.equal(page.get("calendar-sentences").hidden, false);
+  assert.match(page.text("calendar-note"), /^Each month's deals, by the monthly weights, are taken to close evenly across the days of the month\./);
+  // The example has no open pipeline and no capacity check.
+  assert.equal(page.get("open-block").hidden, true);
+  assert.equal(page.get("capacity-block").hidden, true);
+  assert.equal(page.get("example-note").hidden, false);
+});
+
+test("the calendar goes when the start date goes, and says why", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.type("start", "");
+  assert.equal(page.get("calendar-block").hidden, true);
+  assert.equal(page.text("calendar-note"), "Enter the first day of the period to see the creation calendar.");
+  assert.equal(page.get("calendar-rows").children.length, 0);
+});
+
+test("typing open counts shows what they should become, the arithmetic, and what is still to create", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.type("open-0", "200");
+  page.type("open-1", "50");
+  page.type("open-2", "30");
+  page.type("open-3", "10");
+  assert.equal(page.get("open-block").hidden, false);
+  assert.equal(
+    page.text("open-sentence"),
+    "Carried forward at the remaining rates, the open pipeline should become 8.49 Closed won. The plan needs 27.7778, so 19.29 still have to come from new Lead. That takes a Lead count of 3,156, not 4,546."
+  );
+  assert.deepEqual(page.rows("open-rows"), [
+    ["Lead", "4,546", "200", "0.6111%", "1.22", "1,389.58", "3,156"],
+    ["Qualified lead", "720", "50", "3.8596%", "1.93", "188.35", "532"],
+    ["Meeting", "261", "30", "10.6796%", "3.2", "50", "211"],
+    ["Opportunity", "131", "10", "21.3592%", "2.14", "10", "121"],
+    ["Closed won", "28", "", "", "", "", "28"],
+  ]);
+  assert.deepEqual(items(page, "open-lines"), F.compute(Object.assign(F.example(TODAY), { open: ["200", "50", "30", "10"] }), TODAY).pipeline.lines);
+  assert.equal(items(page, "open-lines")[3], "Opportunity: 130.05 needed - 10 open at this stage = 120.05, shown as 121.");
+  assert.equal(items(page, "open-notes").length, 2);
+  // The plan's own table is untouched, and the calendar now holds what is still to create.
+  assert.deepEqual(page.rows("stage-rows")[0], ["Lead", "25%", "4,546", "1,515.2", "349.7", "1,136.4"]);
+  assert.deepEqual(page.rows("calendar-rows")[8], ["Still to create", "3,156", "532", "211", "121", "28", ""]);
+  assert.match(page.text("calendar-note"), /The counts are what still has to be created after the open pipeline/);
+  assert.equal(page.get("example-note").hidden, true);
+  // Taking the counts away again puts everything back.
+  [0, 1, 2, 3].forEach((index) => page.type("open-" + index, ""));
+  assert.equal(page.get("open-block").hidden, true);
+  assert.deepEqual(page.rows("calendar-rows")[8], ["Whole plan", "4,546", "720", "261", "131", "28", ""]);
+  assert.equal(page.get("example-note").hidden, false);
+});
+
+test("an open count that cannot be used is named, and the block says there is nothing to use", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.type("open-0", "-5");
+  assert.equal(page.get("open-block").hidden, false);
+  assert.equal(page.text("open-sentence"), "No open count can be used yet. See the notes above.");
+  assert.equal(page.get("open-wrap").hidden, true);
+  assert.equal(page.get("open-lines-block").hidden, true);
+  assert.ok(items(page, "warnings").includes("The open count for Lead is not a number of 0 or more, so it is left out."));
+});
+
+test("choosing a stage and typing a maximum says plainly that the plan needs more, and by how much", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.type("capacity-stage", "2");
+  assert.equal(page.get("capacity-block").hidden, false);
+  assert.equal(page.text("capacity-max-label"), "The most Meeting one rep can handle in a week (optional)");
+  assert.equal(page.text("capacity-sentence"), "Spread over the 13 weeks of the quarter, the plan needs 5.1 Meeting for each rep each week. Type the most one rep can handle in a week to compare.");
+  assert.deepEqual(page.rows("capacity-head"), [["Create in", "Meeting", "For each rep each week"]]);
+  page.type("capacity-max", "6");
+  assert.equal(page.text("capacity-sentence"), "Spread over the 13 weeks of the quarter, the plan needs 5.1 Meeting for each rep each week, which is within the maximum of 6 you typed.");
+  assert.match(page.text("capacity-months"), /The plan needs more than the maximum in some months: 1 of 7 months needs more than the maximum of 6: Dec 2026 \(by 0\.8\)\.$/);
+  page.type("capacity-max", "3");
+  assert.equal(
+    page.text("capacity-sentence"),
+    "The plan needs more than the maximum. Spread over the 13 weeks of the quarter, it needs 5.1 Meeting for each rep each week, which is 2.1 more than the maximum of 3 you typed. At 3 a week that volume takes 6.7 reps, and the plan has 4."
+  );
+  assert.equal(page.text("capacity-basis"), "260.1 Meeting / 13 weeks / 4 reps = 5.0019 for each rep each week, shown rounded up as 5.1.");
+  assert.deepEqual(page.rows("capacity-head"), [["Create in", "Meeting", "For each rep each week", "Against the maximum of 3"]]);
+  assert.deepEqual(page.rows("capacity-rows"), [
+    ["Sep 2026", "0", "0", "Within"],
+    ["Oct 2026", "34", "2", "Within"],
+    ["Nov 2026", "72", "4.2", "Over by 1.2"],
+    ["Dec 2026", "118", "6.8", "Over by 3.8"],
+    ["Jan 2027", "38", "2.2", "Within"],
+    ["Feb 2027", "0", "0", "Within"],
+    ["Mar 2027", "0", "0", "Within"],
+  ]);
+  assert.deepEqual(page.get("capacity-rows").children.map((row) => row.className), ["", "", "flagged", "flagged", "", "", ""]);
+});
+
+test("the capacity check asks for what it lacks: the stage, the reps", () => {
+  const page = openPage();
+  page.click("load-example");
+  page.type("capacity-max", "3");
+  assert.equal(page.get("capacity-block").hidden, false);
+  assert.equal(page.text("capacity-sentence"), "Choose a stage to check its figures for each rep each week.");
+  assert.equal(page.get("capacity-wrap").hidden, true);
+  assert.equal(page.get("capacity-note").hidden, true);
+  page.type("capacity-stage", "2");
+  page.type("reps", "");
+  assert.equal(page.text("capacity-sentence"), "Enter the number of reps to see the Meeting figure for each rep each week.");
+  page.type("reps", "4");
+  page.type("capacity-max", "0");
+  assert.ok(items(page, "warnings").includes("The most Meeting for each rep each week is not a number above 0, so nothing is compared with it."));
+  assert.doesNotMatch(page.text("capacity-sentence"), /maximum/);
+});
+
+test("the page has no maximum of its own: the field opens blank, and nothing is compared until one is typed", () => {
+  assert.match(html, /<input id="capacity-max" type="number" inputmode="decimal" min="0" step="any" autocomplete="off" \/>/);
+  assert.doesNotMatch(html, /id="capacity-max"[^>]*\svalue=/);
+  assert.ok(html.replace(/\s+/g, " ").includes("There is no built-in maximum: the only one is the number you type."));
+  assert.equal(F.example(TODAY).capacity.max, "");
+  assert.equal(F.emptyState(TODAY).capacity.max, "");
+  const page = openPage();
+  page.click("load-example");
+  page.type("capacity-stage", "2");
+  assert.doesNotMatch(page.text("capacity-sentence") + page.text("capacity-months"), /maximum|Over|Within/);
+  page.rows("capacity-rows").forEach((cells) => assert.equal(cells.length, 3));
+});
+
+test("the copied link holds the open pipeline and the capacity check, and opening it restores them with their sections open", () => {
+  const page = openPage();
+  page.click("load-example");
+  ["200", "50", "30", "10"].forEach((value, index) => page.type("open-" + index, value));
+  page.type("capacity-stage", "2");
+  page.type("capacity-max", "3");
+  page.click("copy-link");
+  assert.deepEqual(page.copied, [PAGE + NEW_LINK]);
+  const opened = openPage(NEW_LINK);
+  assert.deepEqual([0, 1, 2, 3].map((index) => opened.get("open-" + index).value), ["200", "50", "30", "10"]);
+  assert.equal(opened.get("capacity-stage").value, "2");
+  assert.equal(opened.get("capacity-max").value, "3");
+  assert.equal(opened.get("open-details").open, true);
+  assert.equal(opened.get("capacity-details").open, true);
+  assert.deepEqual(opened.rows("open-rows"), page.rows("open-rows"));
+  assert.deepEqual(opened.rows("calendar-rows"), page.rows("calendar-rows"));
+  assert.deepEqual(opened.rows("capacity-rows"), page.rows("capacity-rows"));
+  assert.equal(opened.text("capacity-sentence"), page.text("capacity-sentence"));
+  assert.match(opened.text("capacity-sentence"), /which is 1\.1 more than the maximum of 3 you typed/);
+  assert.deepEqual(opened.replaced, [PAGE]);
+});
+
+test("a link made before the three features existed opens with the same figures as ever, both new sections closed, and copies back as it was", () => {
+  for (const link of [OLD_EXAMPLE_LINK, EXAMPLE_LINK, ACTUALS_LINK]) {
+    const page = openPage(link);
+    assert.equal(page.text("deals"), "28");
+    assert.deepEqual(page.rows("stage-rows").map((cells) => cells[2]), ["4,546", "720", "261", "131", "28"]);
+    assert.deepEqual(page.rows("date-rows").map((cells) => cells[3]), ["Dec 25, 2026", "Dec 30, 2026", "Jan 9, 2027", "Jan 30, 2027", "Mar 31, 2027"]);
+    assert.deepEqual(page.rows("sens-rows")[0], ["Lead to Qualified lead", "25%", "7,766", "+3,220", "3,325", "-1,221"]);
+    assert.equal(page.get("open-block").hidden, true);
+    assert.equal(page.get("capacity-block").hidden, true);
+    assert.notEqual(page.get("open-details").open, true);
+    assert.notEqual(page.get("capacity-details").open, true);
+    assert.deepEqual([0, 1, 2, 3].map((index) => page.get("open-" + index).value), ["", "", "", ""]);
+    assert.equal(page.get("capacity-stage").value, "");
+    // The calendar is of the whole plan.
+    assert.equal(page.rows("calendar-rows").slice(-1)[0][0], "Whole plan");
+    page.click("copy-link");
+    assert.deepEqual(page.copied, [PAGE + link]);
+  }
+});
+
+test("the open counts and the capacity check follow the stages when one is added, removed or renamed, and Clear takes them away", () => {
+  const page = openPage(NEW_LINK);
+  page.click("add-stage");
+  assert.deepEqual([0, 1, 2, 3, 4].map((index) => page.get("open-" + index).value), ["200", "50", "30", "10", ""]);
+  assert.equal(page.get("capacity-stage").value, "2");
+  assert.equal(choices(page, "capacity-stage").length, 7);
+  assert.equal(choices(page, "capacity-stage")[5][1], "Stage 5");
+  // Remove the first stage: Meeting is now the second stage, and still the one that is checked.
+  page.get("stages").children[0].children.slice(-1)[0].click();
+  assert.deepEqual([0, 1, 2, 3].map((index) => page.get("open-" + index).value), ["50", "30", "10", ""]);
+  assert.equal(page.get("capacity-stage").value, "1");
+  assert.equal(page.text("capacity-max-label"), "The most Meeting one rep can handle in a week (optional)");
+  page.type("stage-name-1", "Demo");
+  assert.equal(choices(page, "capacity-stage")[2][1], "Demo");
+  assert.equal(page.text("open-label-1"), "Demo open now (optional)");
+  assert.equal(page.text("capacity-max-label"), "The most Demo one rep can handle in a week (optional)");
+  assert.equal(page.get("capacity-stage").value, "1");
+  // Removing the stage that is checked clears the choice, and the page asks for one.
+  page.get("stages").children[1].children.slice(-1)[0].click();
+  assert.equal(page.get("capacity-stage").value, "");
+  assert.equal(page.get("capacity-max").value, "3");
+  assert.equal(page.text("capacity-sentence"), "Choose a stage to check its figures for each rep each week.");
+  page.click("clear");
+  assert.deepEqual([0, 1, 2, 3].map((index) => page.get("open-" + index).value), ["", "", "", ""]);
+  assert.equal(page.get("capacity-max").value, "");
+  assert.equal(page.get("open-block").hidden, true);
+  assert.equal(page.get("capacity-block").hidden, true);
+});
+
+test("changing the period keeps the open counts and the capacity check, and rebuilds the calendar", () => {
+  const page = openPage(NEW_LINK);
+  page.type("period", "year");
+  assert.deepEqual([0, 1, 2, 3].map((index) => page.get("open-" + index).value), ["200", "50", "30", "10"]);
+  assert.equal(page.get("capacity-stage").value, "2");
+  assert.equal(page.get("capacity-max").value, "3");
+  const labels = page.rows("calendar-rows").map((cells) => cells[0]);
+  assert.equal(labels[0], "Sep 2026");
+  assert.equal(labels[labels.length - 3], "Dec 2027");
+  assert.match(page.text("capacity-sentence"), /^Spread over the 52 weeks of the year,/);
+});
+
+test("every open count field and both capacity fields have a label, and the new tables have a name", () => {
+  const page = openPage(NEW_LINK);
+  [0, 1, 2, 3].forEach((index) => {
+    const label = page.get("open-label-" + index);
+    assert.equal(label.attributes.for, "open-" + index);
+    assert.ok(label.textContent.length > 10);
+  });
+  assert.match(html, /<label for="capacity-stage">Stage to check<\/label>/);
+  assert.match(html, /<label for="capacity-max" id="capacity-max-label">/);
+  for (const [table, title] of [["open-table", "open-title"], ["calendar-table", "calendar-title"], ["capacity-table", "capacity-title"]]) {
+    assert.match(html, new RegExp(`aria-labelledby="${title}">\\s*<table id="${table}">`));
+    assert.match(html, new RegExp(`<h3 id="${title}">`));
+  }
+  assert.match(html, /<ul id="open-notes" class="notes notes-warn" aria-label="Notes on the open pipeline"><\/ul>/);
+  assert.match(html, /<ul id="calendar-sentences" class="notes notes-warn" aria-label="Notes on the creation calendar"><\/ul>/);
+});
+
+test("hostile names in the open pipeline, the calendar and the capacity check only ever land as plain text", () => {
+  const stage = '=HYPERLINK("http://bad.example")<b>x</b>';
+  const second = "<script>alert(1)</script>[x](y)";
+  const link = NEW_LINK.replace("s=Lead:", "s=" + encodeURIComponent(stage) + ":").replace(",Meeting:", "," + encodeURIComponent(second) + ":");
+  const page = openPage(link);
+  assert.equal(page.rows("open-rows")[0][0], stage);
+  assert.equal(page.rows("calendar-head")[0][1], stage);
+  assert.equal(page.rows("capacity-head")[0][1], second);
+  assert.equal(choices(page, "capacity-stage")[3][1], second);
+  assert.equal(page.get("capacity-stage").value, "2");
+  assert.ok(page.text("open-label-0").startsWith(stage));
+  assert.ok(items(page, "open-lines")[0].startsWith(stage + ": "));
+  page.made.forEach((node) => {
+    Object.keys(node.attributes).forEach((key) => {
+      if (key !== "aria-label") assert.ok(!/bad\.example|alert\(1\)/.test(node.attributes[key]), key);
+    });
+    assert.ok(node.href === undefined || !/bad\.example|alert/.test(String(node.href)));
+    assert.ok(!/bad\.example|alert/.test(String(node.id)));
+    assert.ok(!/bad\.example|alert/.test(node.className));
+    // An option's value is its place, never its name.
+    if (node.tagName === "option") assert.match(String(node.value), /^\d{0,2}$/);
+  });
+  page.click("copy-summary");
+  const summary = page.copied[0];
+  assert.ok(summary.includes("### Open pipeline already in hand\n"));
+  assert.ok(summary.includes('| =HYPERLINK("http\\://bad.example")&lt;b&gt;x&lt;/b&gt; | 4,546 | 200 |'));
+  assert.ok(summary.includes("| Create in | &lt;script&gt;alert(1)&lt;/script&gt;\\[x\\](y) | For each rep each week |"));
+  assert.doesNotMatch(summary, /<|>/);
+  page.click("save-csv");
+  const lines = page.downloads[0].text.split("\r\n");
+  assert.ok(lines.some((line) => line.startsWith("Open pipeline,")));
+  assert.ok(lines.some((line) => line.startsWith("Capacity check,<script>alert(1)</script>[x](y) to create (exact),")));
+  lines.forEach((line) => assert.doesNotMatch(line.replace(/^\ufeff/, ""), /^[=+\-@]/));
+  assert.ok(lines.some((line) => line.startsWith('"\'=HYPERLINK(""http://bad.example"")<b>x</b>",4545.4')));
+});
+
+test("the copied summary and the download carry the calendar, the open pipeline and the capacity check", () => {
+  const Report = require("../report.js");
+  const page = openPage(NEW_LINK);
+  page.click("copy-summary");
+  const state = Object.assign(F.example(TODAY), { open: ["200", "50", "30", "10"], capacity: { stage: "2", max: "3" } });
+  assert.equal(page.copied[0], Report.buildSummary(F.compute(state, TODAY), F));
+  assert.ok(page.copied[0].includes("| Nov 2026 | 58 | 3.4 | Over by 0.4 |"));
+  page.click("save-csv");
+  const lines = page.downloads[0].text.split("\r\n");
+  assert.deepEqual(olderLines(page.downloads[0].text), lines.slice(0, 24));
+  assert.equal(lines[25].split(",")[0], "Open pipeline");
+  assert.equal(lines.length, 24 + 7 + 10 + 10);
+  assert.equal(lines[lines.length - 5], "Nov 2026,57.68095703579574,3.3277475212959087,3,Yes,0.4,,,,,,,,,,");
+});
+
+test("the page says what the three new blocks are and are not, in the same words as the summary", () => {
+  const Report = require("../report.js");
+  const flat = html.replace(/\s+/g, " ");
+  assert.ok(flat.includes(Report.PIPELINE_NOTE));
+  assert.ok(flat.includes(Report.CALENDAR_NOTE));
+  assert.ok(flat.includes(Report.CAPACITY_NOTE));
+  assert.ok(flat.includes(Report.MONTH_NOTE));
+  assert.ok(flat.includes("Leave it all blank and nothing changes."));
+  assert.ok(flat.includes("<strong>Creation calendar</strong>"));
+  assert.ok(flat.includes("<strong>Open pipeline</strong>"));
+  assert.ok(flat.includes("<strong>Capacity check</strong>"));
+  // The three features read the clock nowhere new. Today is still read in one place and handed to the math.
+  assert.equal(read("app.js").match(/new Date\(/g).length, 1);
+  const built = read("app.js").slice(read("app.js").indexOf("function buildOpen("), read("app.js").indexOf("// The labels that carry a stage or source name"));
+  assert.ok(built.length > 0);
+  assert.doesNotMatch(built, /Date|todayIso/);
+  // The stage choices are rebuilt only from stage names, and a choice's value is its place.
+  assert.match(built, /option\.value = String\(index\);/);
+});
+
 // The numbers and links in the README are checked against the code, so the
 // docs cannot drift from what the page does.
 const readme = read("README.md");
+
+test("the README's creation calendar matches a real run", () => {
+  const Report = require("../report.js");
+  const result = F.compute(F.example(TODAY), TODAY);
+  const made = Report.calendarTable(result, F);
+  assert.ok(readme.includes("| " + made.headers.join(" | ") + " |"));
+  made.rows.forEach((cells) => assert.ok(readme.includes("| " + cells.join(" | ") + " |"), cells.join(" | ")));
+  assert.ok(readme.includes(result.calendar.note));
+  result.calendar.sentences.forEach((sentence) => assert.ok(readme.includes("- " + sentence), sentence));
+  assert.ok(readme.includes(`The by month table above puts ${F.formatCount(result.monthly.months[0].counts[0])} leads in January. The calendar puts none there`));
+  assert.equal(result.calendar.rows[4].label, "Jan 2027");
+  assert.equal(result.calendar.rows[4].counts[0], 0);
+  assert.ok(readme.includes(`the calendar lists the last ${F.MAX_CALENDAR_MONTHS} calendar months one by one`));
+  // The worked dates in "How it is worked out": 60 days before March 1 and March 31, 2027.
+  assert.equal(F.formatDate(F.isoDate(F.parseDate("2027-03-01") - 60)), "Dec 31, 2026");
+  assert.equal(F.formatDate(F.isoDate(F.parseDate("2027-03-31") - 60)), "Jan 30, 2027");
+  assert.ok(readme.includes("the volume behind the deals of March 1 to March 31, 2027 is created December 31 to January 30"));
+});
+
+test("the README's open pipeline and capacity figures match a real run", () => {
+  const Report = require("../report.js");
+  const Share = require("../share.js");
+  const state = Object.assign(F.example(TODAY), { open: ["200", "50", "30", "10"], capacity: { stage: "2", max: "3" } });
+  const result = F.compute(state, TODAY);
+  assert.ok(readme.includes("type open counts of 200, 50, 30 and 10, choose Meeting as the stage to check and type a maximum of 3"));
+  for (const made of [Report.pipelineTable(result, F), Report.capacityTable(result, F)]) {
+    assert.ok(readme.includes("| " + made.headers.join(" | ") + " |"));
+    made.rows.forEach((cells) => assert.ok(readme.includes("| " + cells.join(" | ") + " |"), cells.join(" | ")));
+  }
+  assert.ok(readme.includes(result.pipeline.sentence));
+  assert.equal(result.pipeline.lines.length, 4);
+  result.pipeline.lines.concat(result.pipeline.notes).forEach((line) => assert.ok(readme.includes("- " + line), line));
+  const calendar = Report.calendarTable(result, F);
+  assert.ok(readme.includes("| " + calendar.rows[calendar.rows.length - 1].join(" | ") + " |"));
+  assert.ok(readme.includes(result.capacity.sentence));
+  assert.ok(readme.includes(result.capacity.basis));
+  assert.ok(readme.includes(result.capacity.monthSentence));
+  const link = Share.encode(F.normalize(state));
+  assert.ok(readme.includes("`" + link.slice(link.indexOf("&o=")) + "`"));
+});
+
+test("the README keeps the limits of the three new features honest", () => {
+  const limits = readme.slice(readme.indexOf("## Limits"), readme.indexOf("## Security"));
+  assert.ok(limits.includes("Open pipeline is carried forward at the same rates as new volume."));
+  assert.ok(limits.includes("The page does not know how long an open deal has been in its stage."));
+  assert.ok(limits.includes("The creation calendar takes every unit to need exactly the days you typed for each step"));
+  assert.ok(limits.includes("The tool holds no figure for what a rep can handle and does not say whether yours is reasonable."));
+  assert.ok(readme.includes("There is no built-in maximum."));
+  assert.doesNotMatch(readme, /reps? (can|should) (typically|usually|normally)|a typical rep|most reps/i);
+});
 
 test("the README links the live demo and only known places", () => {
   assert.ok(readme.includes("**[Try the live demo](" + PAGE + ")**"));
@@ -1534,7 +1934,10 @@ test("the README keeps the limits of the weights and the spend honest", () => {
   const limits = readme.slice(readme.indexOf("## Limits"), readme.indexOf("## Security"));
   assert.ok(limits.includes("Spend is arithmetic from the cost you type. It is not a budget, a quote or a forecast of what leads will cost."));
   assert.ok(limits.includes("Monthly weights are your own guess at the season."));
-  assert.ok(limits.includes("They do not move the create by dates"));
+  // The flat split is still said to be flat, and the calendar's own limits are given.
+  assert.ok(limits.includes("The by month table is a flat split: every stage gets the same share in the same month."));
+  assert.ok(limits.includes("The creation calendar is the table that respects lag, by moving each stage earlier by its days."));
+  assert.doesNotMatch(limits, /not a calendar of when to create each lead|A real funnel lags/);
   assert.ok(limits.includes("It leaves out pay, tools, and anything spent further down the funnel."));
   assert.doesNotMatch(readme, /cost per lead (is|averages|should be) \d|typical cost|average cost per lead/i);
 });
@@ -1594,8 +1997,8 @@ test("the docs give the link's real limits", () => {
   const security = read("SECURITY.md");
   assert.equal(Share.MAX_LENGTH, 6500);
   assert.ok(security.includes("no longer than 6,500 characters"));
-  assert.ok(security.includes("the thirteen known one-letter keys"));
-  assert.match(read("share.js"), /var REQUIRED = \[("\w", ){7}"\w"\];\s+var OPTIONAL = \[("\w", ){4}"\w"\];/);
+  assert.ok(security.includes("the fifteen known one-letter keys"));
+  assert.match(read("share.js"), /var REQUIRED = \[("\w", ){7}"\w"\];\s+var OPTIONAL = \[("\w", ){6}"\w"\];/);
   assert.ok(readme.includes("at most 15 digits before the point and 6 after"));
   assert.ok(security.includes("more than 15 digits before the point"));
 });
