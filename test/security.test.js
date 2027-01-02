@@ -414,7 +414,9 @@ test("the page says in plain words that it is not a forecast and not a benchmark
 
 test("the page and the docs carry no prices and no sales pitch beyond the one footer line", () => {
   for (const name of ["index.html", "README.md", "SECURITY.md", "CONTRIBUTING.md"]) {
-    assert.doesNotMatch(read(name), /hire me|book a call|pricing|\$\d|per seat|subscription|discount|limited time/i, name);
+    // The table of other tools names the Discount Impact Calculator. That one row, word for word, is set aside, and the word stays refused everywhere else.
+    const toolRow = "| [Discount Impact Calculator](https://seankhenry.com/tools/discount-impact-calculator) | What a discount does to margin per deal and how many more deals it takes to make the same total margin, with the working shown line by line. Runs in the browser. | [Source](https://github.com/shenrydev/discount-impact-calculator) |";
+    assert.doesNotMatch(name === "README.md" ? read(name).replace(toolRow, "") : read(name), /hire me|book a call|pricing|\$\d|per seat|subscription|discount|limited time/i, name);
   }
   assert.equal(html.match(/Talk to Sean Henry/g).length, 1);
 });
@@ -1890,7 +1892,7 @@ test("the README lists the other tools in the series and leaves this one out", (
   const start = readme.indexOf("## More free GTM tools");
   const table = readme.slice(start, readme.indexOf("## Contributing"));
   const rows = table.split("\n").filter((line) => /^\| \[/.test(line));
-  assert.equal(rows.length, 17);
+  assert.equal(rows.length, 19);
   rows.forEach((row) => {
     assert.match(row, /^\| \[[^\]]+\]\(https:\/\/seankhenry\.com\/tools\/[a-z-]+\) \| [^|]+ \| \[Source\]\(https:\/\/github\.com\/shenrydev\/[A-Za-z-]+\) \|$/);
   });
@@ -1917,6 +1919,8 @@ test("the README lists the other tools in the series and leaves this one out", (
     ["Sales Capacity Planner", "sales-capacity-planner", "sales-capacity-planner"],
     ["CAC Payback and LTV Calculator", "cac-payback-ltv-calculator", "cac-payback-ltv-calculator"],
     ["Sales Commission Calculator", "sales-commission-calculator", "sales-commission-calculator"],
+    ["Discount Impact Calculator", "discount-impact-calculator", "discount-impact-calculator"],
+    ["Outbound Math Calculator", "outbound-math-calculator", "outbound-math-calculator"],
   ]) {
     const row = rows.find((line) => line.startsWith(`| [${name}](https://seankhenry.com/tools/${page}) |`));
     assert.ok(row, name);
